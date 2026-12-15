@@ -15,10 +15,20 @@ import (
 	"midrive/internal/names"
 )
 
-// entry は folder と file のどちらか一方だけを持つ。
+// entry は folder・file・upload のどれか一つだけを持つ。upload は Misskey にまだないアップロード中のファイル。
 type entry struct {
 	folder *misskey.DriveFolder
 	file   *misskey.DriveFile
+	upload *uploadNode
+}
+
+// inode は表示名ではなく ID で決める。重複の削除などで表示名が別の ID を指すようになったとき、
+// 古い inode を使い回してはならない。
+func (e entry) ino() uint64 {
+	if e.upload != nil {
+		return e.upload.ino
+	}
+	return inodeNumber(e.id())
 }
 
 func (e entry) id() string {
@@ -74,6 +84,7 @@ var (
 	_ fs.NodeUnlinker  = (*dirNode)(nil)
 	_ fs.NodeRenamer   = (*dirNode)(nil)
 	_ fs.NodeSetattrer = (*dirNode)(nil)
+	_ fs.NodeCreater   = (*dirNode)(nil)
 )
 
 func (d *dirNode) entries(ctx context.Context) (map[string]entry, syscall.Errno) {
@@ -102,6 +113,12 @@ func (d *dirNode) refreshLocked(ctx context.Context) syscall.Errno {
 	fetched, err := d.fetch(ctx)
 	if err != nil {
 		return toErrno(err)
+	}
+	// アップロード中のファイルは Misskey の一覧にまだないが、書き込み中に見えなくなってはならない。
+	for display, e := range d.cached {
+		if _, taken := fetched[display]; e.upload != nil && !taken {
+			fetched[display] = e
+		}
 	}
 	d.cached = fetched
 	d.fetchedAt = time.Now()
@@ -144,6 +161,36 @@ func (d *dirNode) putEntry(display string, e entry) {
 	}
 }
 
+// reserveEntry は display が空いているときだけ e を置く。確かめてから置くまでを一つのロックで行い、
+// 同じ名前の同時作成を一つだけにする。
+func (d *dirNode) reserveEntry(ctx context.Context, display string, e entry) syscall.Errno {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if errno := d.refreshLocked(ctx); errno != fs.OK {
+		return errno
+	}
+	if _, exists := d.cached[display]; exists {
+		return syscall.EEXIST
+	}
+	d.cached[display] = e
+	return fs.OK
+}
+
+// settleUpload は display がまだ u を指しているときだけ、result に差し替えるか (nil なら) 消す。
+// 一覧を取り直した後なら、display はもうアップロード済みのファイルか別の項目を指している。
+func (d *dirNode) settleUpload(display string, u *uploadNode, result *entry) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.cached[display].upload != u {
+		return
+	}
+	if result == nil {
+		delete(d.cached, display)
+		return
+	}
+	d.cached[display] = *result
+}
+
 func (d *dirNode) dropEntry(display string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -161,16 +208,18 @@ func (d *dirNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (
 	return d.childInode(ctx, e, &out.Attr), fs.OK
 }
 
-// inode は表示名ではなく ID で決める。重複の削除などで表示名が別の ID を指すようになったとき、
-// 古い inode を使い回してはならない。
 func (d *dirNode) childInode(ctx context.Context, e entry, attr *fuse.Attr) *fs.Inode {
-	stable := fs.StableAttr{Mode: e.mode(), Ino: inodeNumber(e.id())}
+	stable := fs.StableAttr{Mode: e.mode(), Ino: e.ino()}
 	var node fs.InodeEmbedder
-	if e.folder != nil {
+	switch {
+	case e.upload != nil:
+		e.upload.fillAttr(attr)
+		node = e.upload
+	case e.folder != nil:
 		child := &dirNode{fsys: d.fsys, folderID: &e.folder.ID, createdAt: e.folder.CreatedAt}
 		child.fillAttr(attr)
 		node = child
-	} else {
+	default:
 		child := &fileNode{fsys: d.fsys, id: e.file.ID, size: e.file.Size, createdAt: e.file.CreatedAt, url: e.file.URL}
 		child.fillAttr(attr)
 		node = child
@@ -185,7 +234,7 @@ func (d *dirNode) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 	}
 	list := make([]fuse.DirEntry, 0, len(all))
 	for display, e := range all {
-		list = append(list, fuse.DirEntry{Name: display, Mode: e.mode(), Ino: inodeNumber(e.id())})
+		list = append(list, fuse.DirEntry{Name: display, Mode: e.mode(), Ino: e.ino()})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 	return fs.NewListDirStream(list), fs.OK

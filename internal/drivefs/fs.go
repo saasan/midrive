@@ -4,6 +4,7 @@ package drivefs
 import (
 	"context"
 	"hash/fnv"
+	"os"
 	"syscall"
 	"time"
 
@@ -30,13 +31,18 @@ type Options struct {
 
 type filesystem struct {
 	opts      Options
+	uploads   *semaphore.Weighted
 	downloads *semaphore.Weighted
 	protect   *protector
 }
 
 func Mount(dir string, opts Options) (*fuse.Server, error) {
+	if err := os.MkdirAll(opts.TempDir, 0o700); err != nil {
+		return nil, err
+	}
 	fsys := &filesystem{
 		opts:      opts,
+		uploads:   semaphore.NewWeighted(int64(opts.Uploads)),
 		downloads: semaphore.NewWeighted(int64(opts.Downloads)),
 		protect:   newProtector(opts.Client),
 	}
@@ -59,7 +65,7 @@ func Mount(dir string, opts Options) (*fuse.Server, error) {
 func inodeNumber(id string) uint64 {
 	h := fnv.New64()
 	h.Write([]byte(id))
-	return h.Sum64()
+	return h.Sum64() &^ uploadInoBit
 }
 
 func (fsys *filesystem) setOwner(attr *fuse.Attr) {

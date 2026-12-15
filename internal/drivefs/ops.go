@@ -45,10 +45,24 @@ func (d *dirNode) targetEntry(ctx context.Context, name string) (entry, syscall.
 	if !ok {
 		return entry{}, syscall.ENOENT
 	}
-	if known := d.GetChild(name); known != nil && known.StableAttr().Ino != inodeNumber(e.id()) {
+	if known := d.GetChild(name); known != nil && !knownAs(known, e) {
 		return entry{}, syscall.ENOENT
 	}
 	return e, fs.OK
+}
+
+// アップロードが終わると項目は本物のファイルに差し替わるが、カーネルはその名前を
+// アップロード中の inode として覚えたままでいる。これも同じファイルとみなす。
+func knownAs(known *fs.Inode, e entry) bool {
+	if known.StableAttr().Ino == e.ino() {
+		return true
+	}
+	u, ok := known.Operations().(*uploadNode)
+	if !ok || e.file == nil {
+		return false
+	}
+	id, uploaded := u.uploadedID()
+	return uploaded && id == e.file.ID
 }
 
 func (d *dirNode) Rmdir(ctx context.Context, name string) syscall.Errno {
@@ -70,6 +84,9 @@ func (d *dirNode) Unlink(ctx context.Context, name string) syscall.Errno {
 	e, errno := d.targetEntry(ctx, name)
 	if errno != fs.OK {
 		return errno
+	}
+	if e.upload != nil {
+		return syscall.EBUSY
 	}
 	if e.file == nil {
 		return syscall.EISDIR
@@ -100,12 +117,15 @@ func (d *dirNode) Rename(ctx context.Context, name string, newParent fs.InodeEmb
 	if errno != fs.OK {
 		return errno
 	}
+	if src.upload != nil {
+		return syscall.EBUSY
+	}
 	existing, exists, errno := dst.lookupEntry(ctx, newName)
 	if errno != fs.OK {
 		return errno
 	}
 	if exists {
-		if existing.id() == src.id() {
+		if existing.ino() == src.ino() {
 			return fs.OK
 		}
 		return syscall.EEXIST

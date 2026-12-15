@@ -240,7 +240,7 @@ func TestTruncateExistingFileRejected(t *testing.T) {
 
 func TestOpenExistingFileForWritingRejected(t *testing.T) {
 	mnt, fake := mountFake(t)
-	fake.AddFile("a.jpg", nil, []byte("a"))
+	existing := fake.AddFile("a.jpg", nil, []byte("a"))
 	path := filepath.Join(mnt, "a.jpg")
 
 	for _, flag := range []int{os.O_WRONLY, os.O_RDWR, os.O_RDONLY | os.O_TRUNC} {
@@ -249,6 +249,9 @@ func TestOpenExistingFileForWritingRejected(t *testing.T) {
 			f.Close()
 		}
 		wantErrno(t, "OpenFile", err, syscall.EPERM)
+	}
+	if _, content, _ := fake.File(existing.ID); string(content) != "a" {
+		t.Fatalf("content = %q, want %q", content, "a")
 	}
 }
 

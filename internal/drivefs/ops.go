@@ -34,13 +34,27 @@ func (d *dirNode) Mkdir(ctx context.Context, name string, mode uint32, out *fuse
 	return d.childInode(ctx, e, &out.Attr), fs.OK
 }
 
-func (d *dirNode) Rmdir(ctx context.Context, name string) syscall.Errno {
+// targetEntry は name が今指す entry を返す。ただしカーネルが name を別の inode として
+// 覚えていれば ENOENT にする。表示名のずらしは一覧の取り直しで付け替わるので、
+// そのまま使うと利用者が選んだのとは別のファイルを消したり動かしたりしてしまう。
+func (d *dirNode) targetEntry(ctx context.Context, name string) (entry, syscall.Errno) {
 	e, ok, errno := d.lookupEntry(ctx, name)
 	if errno != fs.OK {
-		return errno
+		return entry{}, errno
 	}
 	if !ok {
-		return syscall.ENOENT
+		return entry{}, syscall.ENOENT
+	}
+	if known := d.GetChild(name); known != nil && known.StableAttr().Ino != inodeNumber(e.id()) {
+		return entry{}, syscall.ENOENT
+	}
+	return e, fs.OK
+}
+
+func (d *dirNode) Rmdir(ctx context.Context, name string) syscall.Errno {
+	e, errno := d.targetEntry(ctx, name)
+	if errno != fs.OK {
+		return errno
 	}
 	if e.folder == nil {
 		return syscall.ENOTDIR
@@ -53,12 +67,9 @@ func (d *dirNode) Rmdir(ctx context.Context, name string) syscall.Errno {
 }
 
 func (d *dirNode) Unlink(ctx context.Context, name string) syscall.Errno {
-	e, ok, errno := d.lookupEntry(ctx, name)
+	e, errno := d.targetEntry(ctx, name)
 	if errno != fs.OK {
 		return errno
-	}
-	if !ok {
-		return syscall.ENOENT
 	}
 	if e.file == nil {
 		return syscall.EISDIR
@@ -85,12 +96,9 @@ func (d *dirNode) Rename(ctx context.Context, name string, newParent fs.InodeEmb
 	if !ok {
 		return syscall.EXDEV
 	}
-	src, ok, errno := d.lookupEntry(ctx, name)
+	src, errno := d.targetEntry(ctx, name)
 	if errno != fs.OK {
 		return errno
-	}
-	if !ok {
-		return syscall.ENOENT
 	}
 	existing, exists, errno := dst.lookupEntry(ctx, newName)
 	if errno != fs.OK {

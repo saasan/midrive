@@ -65,14 +65,27 @@ func TestUnlinkRefusesAvatarAndBanner(t *testing.T) {
 }
 
 func TestUnlinkRefusesWhenProtectionCheckFails(t *testing.T) {
-	mnt, fake := mountFake(t)
-	f := fake.AddFile("a.jpg", nil, []byte("a"))
-	fake.FailNext("drive/files/attached-chat-messages", 1, 400, "ACCESS_DENIED")
+	for _, endpoint := range []string{"drive/files/attached-notes", "drive/files/attached-chat-messages", "i"} {
+		t.Run(endpoint, func(t *testing.T) {
+			mnt, fake := mountFake(t)
+			f := fake.AddFile("a.jpg", nil, []byte("a"))
+			fake.FailNext(endpoint, 1, 400, "ACCESS_DENIED")
 
-	err := os.Remove(filepath.Join(mnt, "a.jpg"))
+			err := os.Remove(filepath.Join(mnt, "a.jpg"))
 
-	wantErrno(t, "Remove", err, syscall.EIO)
-	remoteFile(t, fake, f.ID)
+			wantErrno(t, "Remove", err, syscall.EIO)
+			remoteFile(t, fake, f.ID)
+		})
+	}
+}
+
+func TestUnlinkOfShiftedNameDoesNotDeleteAnotherFile(t *testing.T) {
+	mnt, fake, _, second := mountWithShiftedNames(t)
+
+	err := os.Remove(filepath.Join(mnt, "cat.jpg"))
+
+	wantErrno(t, "Remove", err, syscall.ENOENT)
+	remoteFile(t, fake, second.ID)
 }
 
 func TestRemoveAllKeepsAttachedFileAndItsFolder(t *testing.T) {

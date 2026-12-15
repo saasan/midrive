@@ -200,7 +200,7 @@ func TestRenameOntoExistingRejected(t *testing.T) {
 	remoteFile(t, fake, b.ID)
 }
 
-func TestRenameOntoItselfMakesNoRequest(t *testing.T) {
+func TestRenameOntoSamePathSucceeds(t *testing.T) {
 	mnt, fake := mountFake(t)
 	fake.AddFile("a.jpg", nil, []byte("a"))
 	path := filepath.Join(mnt, "a.jpg")
@@ -299,4 +299,15 @@ func TestRmdirNonEmptyReturnsENOTEMPTY(t *testing.T) {
 
 	wantErrno(t, "Rmdir", err, syscall.ENOTEMPTY)
 	remoteFolder(t, fake, pics.ID)
+}
+
+func TestRenameOfShiftedNameDoesNotMoveAnotherFile(t *testing.T) {
+	mnt, fake, _, second := mountWithShiftedNames(t)
+
+	err := os.Rename(filepath.Join(mnt, "cat.jpg"), filepath.Join(mnt, "moved.jpg"))
+
+	wantErrno(t, "Rename", err, syscall.ENOENT)
+	if got := remoteFile(t, fake, second.ID); got.Name != "cat.jpg" {
+		t.Fatalf("other file renamed to %q", got.Name)
+	}
 }

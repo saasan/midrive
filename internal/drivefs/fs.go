@@ -3,6 +3,7 @@ package drivefs
 
 import (
 	"context"
+	"errors"
 	"hash/fnv"
 	"os"
 	"syscall"
@@ -37,6 +38,12 @@ type filesystem struct {
 }
 
 func Mount(dir string, opts Options) (*fuse.Server, error) {
+	if opts.TempDir == "" {
+		return nil, errors.New("drivefs: Options.TempDir is empty")
+	}
+	if opts.Uploads <= 0 || opts.Downloads <= 0 {
+		return nil, errors.New("drivefs: Options.Uploads and Options.Downloads must be positive")
+	}
 	if err := os.MkdirAll(opts.TempDir, 0o700); err != nil {
 		return nil, err
 	}

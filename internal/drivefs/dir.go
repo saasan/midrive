@@ -176,12 +176,15 @@ func (d *dirNode) reserveEntry(ctx context.Context, display string, e entry) sys
 	return fs.OK
 }
 
-// settleUpload は display がまだ u を指しているときだけ、result に差し替えるか (nil なら) 消す。
-// 一覧を取り直した後なら、display はもうアップロード済みのファイルか別の項目を指している。
-func (d *dirNode) settleUpload(display string, u *uploadNode, result *entry) {
+// settleUpload は display がまだ u かその前の版 previous を指しているとき、または空いているときだけ、
+// result に差し替えるか (nil なら) 消す。一覧を取り直した後なら、display は別の項目を指していることがある。
+func (d *dirNode) settleUpload(display string, u *uploadNode, previous *misskey.DriveFile, result *entry) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.cached[display].upload != u {
+	current, exists := d.cached[display]
+	ours := !exists || current.upload == u ||
+		(previous != nil && current.file != nil && current.file.ID == previous.ID)
+	if !ours || d.cached == nil {
 		return
 	}
 	if result == nil {
@@ -189,6 +192,15 @@ func (d *dirNode) settleUpload(display string, u *uploadNode, result *entry) {
 		return
 	}
 	d.cached[display] = *result
+}
+
+// relookup はカーネルに display を引き直させる。そうしないとカーネルは EntryTimeout の間、
+// 消えた項目やアップロード中の inode を display として使い続ける。
+func (d *dirNode) relookup(display string, u *uploadNode) {
+	if d.GetChild(display) == u.EmbeddedInode() {
+		d.RmChild(display)
+	}
+	d.NotifyEntry(display)
 }
 
 func (d *dirNode) dropEntry(display string) {

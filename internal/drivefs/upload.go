@@ -22,7 +22,7 @@ const uploadInoBit = 1 << 63
 var lastUploadIno atomic.Uint64
 
 // uploadNode は Create で作ったファイル。アップロードが終わると、一覧の項目は本物の DriveFile に
-// 差し替わるが、カーネルはこの inode を忘れるまで使い続けるので、アップロード後の属性と中身も返す。
+// 差し替わるが、開いたままの fd はこの inode を使い続けるので、アップロード後の属性と中身も返す。
 type uploadNode struct {
 	fs.Inode
 	fsys      *filesystem
@@ -58,7 +58,6 @@ func (n *uploadNode) fillAttr(attr *fuse.Attr) {
 	attr.Size = uint64(n.written)
 	createdAt := n.createdAt
 	if n.uploaded != nil {
-		attr.Size = uint64(n.uploaded.Size)
 		createdAt = n.uploaded.CreatedAt
 	}
 	attr.Blocks = (attr.Size + 511) / 512
@@ -122,7 +121,7 @@ func (d *dirNode) Create(ctx context.Context, name string, flags uint32, mode ui
 	}
 	tmp, err := os.CreateTemp(d.fsys.opts.TempDir, "upload-*")
 	if err != nil {
-		d.settleUpload(name, node, nil)
+		d.settleUpload(name, node, nil, nil)
 		return nil, nil, 0, fs.ToErrno(err)
 	}
 	inode := d.childInode(ctx, entry{upload: node}, &out.Attr)
@@ -137,7 +136,9 @@ type uploadHandle struct {
 
 	mu       sync.Mutex
 	writeErr syscall.Errno
-	finished bool
+	// dirty は最後に送ってから書き込みがあったこと。作ったばかりの空のファイルは dirty ではない。
+	dirty    bool
+	uploaded *misskey.DriveFile
 	result   syscall.Errno
 }
 
@@ -150,8 +151,8 @@ var (
 func (h *uploadHandle) Write(ctx context.Context, data []byte, off int64) (uint32, syscall.Errno) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.finished {
-		return 0, syscall.EIO
+	if h.writeErr != fs.OK {
+		return 0, h.writeErr
 	}
 	end := off + int64(len(data))
 	if limit := h.node.fsys.opts.MaxFileSize; limit > 0 && end > limit {
@@ -163,67 +164,91 @@ func (h *uploadHandle) Write(ctx context.Context, data []byte, off int64) (uint3
 		h.writeErr = fs.ToErrno(err)
 		return uint32(n), h.writeErr
 	}
+	h.dirty = true
 	h.node.grow(end)
 	return uint32(n), fs.OK
 }
 
-// Flush は dup した fd を閉じるたびに呼ばれるが、アップロードは最初の一回だけにする。
+// Flush は close のたびに来る。シェルのリダイレクトは open → dup2 → close の後に書くので、
+// 最初の Flush で送ってしまうと空のファイルができ、その後の書き込みが届かない。
+// そのため送るのは書き込みが溜まっているときだけにする。
 func (h *uploadHandle) Flush(ctx context.Context) syscall.Errno {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.finished {
+	if h.writeErr != fs.OK {
+		h.result = h.writeErr
+		h.abandon()
 		return h.result
 	}
-	h.finished = true
-	h.result = h.writeErr
-	if h.result == fs.OK {
-		// カーネルは割り込まれた close の Flush の ctx を取り消す。途中で止めると、Misskey に
-		// ファイルができたかどうか分からないまま項目を消すことになるので、最後まで送り切る。
-		h.result = h.upload(context.WithoutCancel(ctx))
+	if !h.dirty {
+		return h.result
 	}
-	if h.result != fs.OK {
-		h.dir.settleUpload(h.name, h.node, nil)
-	}
-	// RELEASE は close(2) が戻った後に非同期で届くので、一時ファイルはここで消す。
-	h.discardTemp()
+	// カーネルは割り込まれた close の Flush の ctx を取り消す。途中で止めると、Misskey に
+	// ファイルができたかどうか分からないまま項目を消すことになるので、最後まで送り切る。
+	h.result = h.upload(context.WithoutCancel(ctx))
 	return h.result
 }
 
-func (h *uploadHandle) upload(ctx context.Context) syscall.Errno {
-	fsys := h.node.fsys
-	if err := fsys.uploads.Acquire(ctx, 1); err != nil {
-		return toErrno(err)
-	}
-	defer fsys.uploads.Release(1)
-	file, err := fsys.opts.Client.UploadFile(ctx, h.tmp.Name(), h.name, h.dir.folderID)
-	if err != nil {
-		return toErrno(err)
-	}
-	h.node.finish(file)
-	h.dir.settleUpload(h.name, h.node, &entry{file: &file})
-	return fs.OK
-}
-
-// Flush を経ずに Release が来る (fd を持ったままプロセスが殺された) ときは何もアップロードしない。
+// Release は close(2) が戻った後に非同期で届くので、ここでの失敗は呼び出し元に返せずログに残すだけになる。
+// FLUSH はプロセスが殺されたときも含めて close のたびに届くので、ここで送るのは、書き込みのないまま
+// 閉じたファイル (touch など) と、最後の Flush の後に書かれた分だけ。
 func (h *uploadHandle) Release(ctx context.Context) syscall.Errno {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.finished {
-		h.finished = true
-		h.result = syscall.EIO
-		h.dir.settleUpload(h.name, h.node, nil)
-	}
-	h.discardTemp()
-	return fs.OK
-}
-
-func (h *uploadHandle) discardTemp() {
-	if h.tmp == nil {
-		return
+	if h.writeErr != fs.OK {
+		h.abandon()
+	} else if h.result == fs.OK && (h.uploaded == nil || h.dirty) {
+		if errno := h.upload(context.WithoutCancel(ctx)); errno != fs.OK {
+			log.Printf("midrive: upload of %s failed after close: %v", h.name, errno)
+		}
 	}
 	h.tmp.Close()
 	if err := os.Remove(h.tmp.Name()); err != nil {
 		log.Printf("midrive: %v", err)
 	}
-	h.tmp = nil
+	return fs.OK
+}
+
+func (h *uploadHandle) upload(ctx context.Context) syscall.Errno {
+	fsys := h.node.fsys
+	if err := fsys.uploads.Acquire(ctx, 1); err != nil {
+		h.abandon()
+		return toErrno(err)
+	}
+	file, err := fsys.opts.Client.UploadFile(ctx, h.tmp.Name(), h.name, h.dir.folderID)
+	fsys.uploads.Release(1)
+	if err != nil {
+		h.abandon()
+		return toErrno(err)
+	}
+	previous := h.uploaded
+	h.uploaded = &file
+	h.dirty = false
+	h.node.finish(file)
+	h.dir.settleUpload(h.name, h.node, previous, &entry{file: &file})
+	h.dir.relookup(h.name, h.node)
+	if previous != nil {
+		h.discardPrevious(ctx, previous.ID)
+	}
+	return fs.OK
+}
+
+// abandon はまだ一度も送れていないファイルの項目を消す。送れた版があれば、それが残っているので項目も残す。
+func (h *uploadHandle) abandon() {
+	if h.uploaded != nil {
+		return
+	}
+	h.dir.settleUpload(h.name, h.node, nil, nil)
+	h.dir.relookup(h.name, h.node)
+}
+
+// 前の版は新しい版に置き換わったので消すが、その間にノートなどに添付されていれば残す。
+func (h *uploadHandle) discardPrevious(ctx context.Context, id string) {
+	if errno := h.node.fsys.protect.check(ctx, id); errno != fs.OK {
+		log.Printf("midrive: keeping previous version %s of %s: %v", id, h.name, errno)
+		return
+	}
+	if err := h.node.fsys.opts.Client.DeleteFile(ctx, id); err != nil {
+		log.Printf("midrive: deleting previous version %s of %s: %v", id, h.name, err)
+	}
 }

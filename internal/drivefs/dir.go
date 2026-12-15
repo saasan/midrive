@@ -50,6 +50,8 @@ func (e entry) mode() uint32 {
 	return syscall.S_IFREG
 }
 
+// go-fuse は既知の inode 番号に既存の inode を使い回すので、ノードは初回 Lookup 時の値を持ち続ける。
+// 自分の名前や親のように移動・名前変更で変わる値はノードに持たず、親 dirNode の entry から取る。
 type dirNode struct {
 	fs.Inode
 	fsys *filesystem
@@ -72,15 +74,33 @@ var (
 func (d *dirNode) entries(ctx context.Context) (map[string]entry, syscall.Errno) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.cached == nil || time.Since(d.fetchedAt) >= d.fsys.opts.ListTTL {
-		fetched, err := d.fetch(ctx)
-		if err != nil {
-			return nil, toErrno(err)
-		}
-		d.cached = fetched
-		d.fetchedAt = time.Now()
+	if errno := d.refreshLocked(ctx); errno != fs.OK {
+		return nil, errno
 	}
 	return maps.Clone(d.cached), fs.OK
+}
+
+func (d *dirNode) lookupEntry(ctx context.Context, display string) (entry, bool, syscall.Errno) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if errno := d.refreshLocked(ctx); errno != fs.OK {
+		return entry{}, false, errno
+	}
+	e, ok := d.cached[display]
+	return e, ok, fs.OK
+}
+
+func (d *dirNode) refreshLocked(ctx context.Context) syscall.Errno {
+	if d.cached != nil && time.Since(d.fetchedAt) < d.fsys.opts.ListTTL {
+		return fs.OK
+	}
+	fetched, err := d.fetch(ctx)
+	if err != nil {
+		return toErrno(err)
+	}
+	d.cached = fetched
+	d.fetchedAt = time.Now()
+	return fs.OK
 }
 
 func (d *dirNode) fetch(ctx context.Context) (map[string]entry, error) {
@@ -126,11 +146,10 @@ func (d *dirNode) dropEntry(display string) {
 }
 
 func (d *dirNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
-	all, errno := d.entries(ctx)
+	e, ok, errno := d.lookupEntry(ctx, name)
 	if errno != fs.OK {
 		return nil, errno
 	}
-	e, ok := all[name]
 	if !ok {
 		return nil, syscall.ENOENT
 	}
@@ -147,7 +166,7 @@ func (d *dirNode) childInode(ctx context.Context, e entry, attr *fuse.Attr) *fs.
 		child.fillAttr(attr)
 		node = child
 	} else {
-		child := &fileNode{fsys: d.fsys, file: *e.file}
+		child := &fileNode{fsys: d.fsys, id: e.file.ID, size: e.file.Size, createdAt: e.file.CreatedAt, url: e.file.URL}
 		child.fillAttr(attr)
 		node = child
 	}

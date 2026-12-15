@@ -5,17 +5,22 @@ import (
 	"io"
 	"os"
 	"syscall"
+	"time"
 
 	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
-
-	"midrive/internal/misskey"
 )
 
+// go-fuse は既知の inode 番号に既存の inode を使い回すので、ノードは初回 Lookup 時の値を持ち続ける。
+// 名前や所属フォルダは移動・名前変更で古くなるため持たず、親 dirNode の entry から取る。
+// ここには同じ Misskey ID の間は変わらない値だけを置く。
 type fileNode struct {
 	fs.Inode
-	fsys *filesystem
-	file misskey.DriveFile
+	fsys      *filesystem
+	id        string
+	size      int64
+	createdAt time.Time
+	url       string
 }
 
 var (
@@ -31,10 +36,10 @@ func (n *fileNode) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrO
 
 func (n *fileNode) fillAttr(attr *fuse.Attr) {
 	attr.Mode = syscall.S_IFREG | 0o644
-	attr.Ino = inodeNumber(n.file.ID)
-	attr.Size = uint64(n.file.Size)
+	attr.Ino = inodeNumber(n.id)
+	attr.Size = uint64(n.size)
 	attr.Blocks = (attr.Size + 511) / 512
-	attr.SetTimes(nil, &n.file.CreatedAt, &n.file.CreatedAt)
+	attr.SetTimes(nil, &n.createdAt, &n.createdAt)
 	n.fsys.setOwner(attr)
 }
 
@@ -42,7 +47,7 @@ func (n *fileNode) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint3
 	if flags&syscall.O_ACCMODE != syscall.O_RDONLY || flags&syscall.O_TRUNC != 0 {
 		return nil, 0, syscall.EPERM
 	}
-	f, err := n.fsys.opts.Cache.Open(ctx, n.file.ID, n.download)
+	f, err := n.fsys.opts.Cache.Open(ctx, n.id, n.download)
 	if err != nil {
 		return nil, 0, toErrno(err)
 	}
@@ -54,7 +59,7 @@ func (n *fileNode) download(ctx context.Context, w io.Writer) error {
 		return err
 	}
 	defer n.fsys.downloads.Release(1)
-	return n.fsys.opts.Client.Download(ctx, n.file.URL, w)
+	return n.fsys.opts.Client.Download(ctx, n.url, w)
 }
 
 func (n *fileNode) Statfs(ctx context.Context, out *fuse.StatfsOut) syscall.Errno {

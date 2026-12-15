@@ -48,7 +48,7 @@ func TestOpenFetchesOnceAndThenHits(t *testing.T) {
 		return writeString("hello")(ctx, w)
 	}
 	for i := 0; i < 2; i++ {
-		f, err := c.Open(context.Background(), "abc", fetch)
+		f, err := c.Open(context.Background(), "abc", -1, fetch)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -76,7 +76,7 @@ func TestConcurrentOpenFetchesOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			f, err := c.Open(context.Background(), "id", fetch)
+			f, err := c.Open(context.Background(), "id", -1, fetch)
 			if err != nil {
 				t.Error(err)
 				return
@@ -97,10 +97,30 @@ func TestConcurrentOpenFetchesOnce(t *testing.T) {
 	}
 }
 
+func TestFetchOfUnexpectedSizeLeavesNoEntry(t *testing.T) {
+	c, dir := newCache(t, 1<<20)
+
+	_, err := c.Open(context.Background(), "id", 10, writeString("short"))
+
+	if err == nil {
+		t.Fatal("expected a size mismatch error")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("leftover files: %v", entries)
+	}
+	f, err := c.Open(context.Background(), "id", 5, writeString("right"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readAll(t, f); got != "right" {
+		t.Fatalf("content = %q", got)
+	}
+}
+
 func TestFailedFetchLeavesNoEntry(t *testing.T) {
 	c, dir := newCache(t, 1<<20)
 	boom := errors.New("boom")
-	_, err := c.Open(context.Background(), "id", func(_ context.Context, w io.Writer) error {
+	_, err := c.Open(context.Background(), "id", -1, func(_ context.Context, w io.Writer) error {
 		io.WriteString(w, "partial")
 		return boom
 	})
@@ -111,7 +131,7 @@ func TestFailedFetchLeavesNoEntry(t *testing.T) {
 	if len(entries) != 0 {
 		t.Fatalf("leftover files: %v", entries)
 	}
-	f, err := c.Open(context.Background(), "id", writeString("ok"))
+	f, err := c.Open(context.Background(), "id", -1, writeString("ok"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +142,7 @@ func TestFailedFetchLeavesNoEntry(t *testing.T) {
 
 func TestEvictsLeastRecentlyUsedOverLimit(t *testing.T) {
 	c, dir := newCache(t, 10)
-	f, err := c.Open(context.Background(), "old", writeString("aaaaaa"))
+	f, err := c.Open(context.Background(), "old", -1, writeString("aaaaaa"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +151,7 @@ func TestEvictsLeastRecentlyUsedOverLimit(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(dir, "old"), past, past); err != nil {
 		t.Fatal(err)
 	}
-	f, err = c.Open(context.Background(), "new", writeString("bbbbbb"))
+	f, err = c.Open(context.Background(), "new", -1, writeString("bbbbbb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +168,7 @@ func TestHitRefreshesRecencySoItSurvivesEviction(t *testing.T) {
 	c, dir := newCache(t, 12)
 	ctx := context.Background()
 	for _, id := range []string{"a", "b"} {
-		f, err := c.Open(ctx, id, writeString("xxxxxx"))
+		f, err := c.Open(ctx, id, -1, writeString("xxxxxx"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,12 +177,12 @@ func TestHitRefreshesRecencySoItSurvivesEviction(t *testing.T) {
 	past := time.Now().Add(-time.Hour)
 	os.Chtimes(filepath.Join(dir, "a"), past, past)
 	os.Chtimes(filepath.Join(dir, "b"), past.Add(time.Minute), past.Add(time.Minute))
-	f, err := c.Open(ctx, "a", writeString("unused"))
+	f, err := c.Open(ctx, "a", -1, writeString("unused"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.Close()
-	f, err = c.Open(ctx, "c", writeString("yyyyyy"))
+	f, err = c.Open(ctx, "c", -1, writeString("yyyyyy"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +197,7 @@ func TestHitRefreshesRecencySoItSurvivesEviction(t *testing.T) {
 
 func TestEntryLargerThanLimitIsStillReturned(t *testing.T) {
 	c, _ := newCache(t, 3)
-	f, err := c.Open(context.Background(), "big", writeString("0123456789"))
+	f, err := c.Open(context.Background(), "big", -1, writeString("0123456789"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +209,7 @@ func TestEntryLargerThanLimitIsStillReturned(t *testing.T) {
 func TestRejectsFileIDsUnsafeAsFileNames(t *testing.T) {
 	c, _ := newCache(t, 1<<20)
 	for _, id := range []string{"", ".", "..", "a/b", "../x"} {
-		_, err := c.Open(context.Background(), id, writeString("x"))
+		_, err := c.Open(context.Background(), id, -1, writeString("x"))
 		if err == nil {
 			t.Errorf("id %q accepted", id)
 		}
@@ -219,13 +239,13 @@ func TestNewContentCacheRemovesLeftoverTempFiles(t *testing.T) {
 func TestOpenedFileStaysReadableAfterEviction(t *testing.T) {
 	c, _ := newCache(t, 6)
 	ctx := context.Background()
-	f, err := c.Open(ctx, "first", writeString("aaaaaa"))
+	f, err := c.Open(ctx, "first", -1, writeString("aaaaaa"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	past := time.Now().Add(-time.Hour)
 	os.Chtimes(f.Name(), past, past)
-	g, err := c.Open(ctx, "second", writeString("bbbbbb"))
+	g, err := c.Open(ctx, "second", -1, writeString("bbbbbb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +274,7 @@ func TestCancelledFirstCallerDoesNotFailOtherWaiters(t *testing.T) {
 	ctx1, cancel1 := context.WithCancel(context.Background())
 	first := make(chan error, 1)
 	go func() {
-		_, err := c.Open(ctx1, "id", fetch)
+		_, err := c.Open(ctx1, "id", -1, fetch)
 		first <- err
 	}()
 	<-started
@@ -265,7 +285,7 @@ func TestCancelledFirstCallerDoesNotFailOtherWaiters(t *testing.T) {
 	}
 	second := make(chan result, 1)
 	go func() {
-		f, err := c.Open(context.Background(), "id", fetch)
+		f, err := c.Open(context.Background(), "id", -1, fetch)
 		if err != nil {
 			second <- result{err: err}
 			return

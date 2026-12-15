@@ -48,7 +48,7 @@ func (n *fileNode) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint3
 	if flags&syscall.O_ACCMODE != syscall.O_RDONLY || flags&syscall.O_TRUNC != 0 {
 		return nil, 0, syscall.EPERM
 	}
-	f, err := n.fsys.opts.Cache.Open(ctx, n.id, n.download)
+	f, err := n.fsys.opts.Cache.Open(ctx, n.id, n.size, n.download)
 	if err != nil {
 		return nil, 0, toErrno(err)
 	}

@@ -1,6 +1,7 @@
 package drivefs
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -140,5 +141,17 @@ func TestProtectorReusesProfileFor30Seconds(t *testing.T) {
 	}
 	if n := fake.Calls("i"); n != 2 {
 		t.Fatalf("i calls = %d, want 2", n)
+	}
+}
+
+func TestInterruptedProtectionCheckRefusesWithEINTR(t *testing.T) {
+	fake := fakemisskey.New(t)
+	f := fake.AddFile("a.jpg", nil, []byte("a"))
+	p := newProtector(misskey.New(fake.URL(), fake.Token, misskey.WithRetry(5, time.Millisecond)))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if errno := p.check(ctx, f.ID); errno != syscall.EINTR {
+		t.Fatalf("check = %v, want EINTR", errno)
 	}
 }

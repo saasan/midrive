@@ -50,7 +50,11 @@ func (p *protector) check(ctx context.Context, fileID string) syscall.Errno {
 	return 0
 }
 
+// 割り込みは EINTR のまま返す。理由は toErrno と同じ。それ以外は Misskey の理由によらず EIO にする。
 func refuseUnchecked(fileID string, err error) syscall.Errno {
+	if errno := toErrno(err); errno == syscall.EINTR {
+		return errno
+	}
 	log.Printf("midrive: refusing to delete %s because its attachments could not be checked: %v", fileID, err)
 	return syscall.EIO
 }

@@ -1,6 +1,7 @@
 package drivefs
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -9,7 +10,12 @@ import (
 	"midrive/internal/misskey"
 )
 
+// ctx の取り消しは FUSE の割り込み (読み手へのシグナル) なので EINTR にする。EIO にすると、
+// Go ランタイムのプリエンプション用シグナルのような無害なシグナルでも読み込みが失敗する。
 func toErrno(err error) syscall.Errno {
+	if errors.Is(err, context.Canceled) {
+		return syscall.EINTR
+	}
 	var apiErr *misskey.APIError
 	if !errors.As(err, &apiErr) {
 		return syscall.EIO

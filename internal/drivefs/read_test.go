@@ -1,7 +1,9 @@
 package drivefs
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -190,6 +192,7 @@ func TestToErrnoMapsMisskeyCodes(t *testing.T) {
 		{&misskey.APIError{Status: 500, Code: "INTERNAL_ERROR"}, syscall.EIO},
 		{&misskey.APIError{Status: 400, Code: "SOMETHING_ELSE"}, syscall.EIO},
 		{errors.New("connection refused"), syscall.EIO},
+		{fmt.Errorf("download: %w", context.Canceled), syscall.EINTR},
 	}
 	for _, tt := range tests {
 		if got := toErrno(tt.err); got != tt.want {

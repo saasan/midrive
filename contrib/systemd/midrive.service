@@ -2,6 +2,7 @@
 Description=MiDrive (Misskey ドライブのマウント)
 
 [Service]
+ExecStartPre=-/usr/bin/fusermount3 -u -z %h/Misskey
 ExecStartPre=/usr/bin/mkdir -p %h/Misskey
 ExecStart=%h/.local/bin/midrive mount %h/Misskey
 Restart=on-failure

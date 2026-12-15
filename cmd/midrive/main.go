@@ -176,6 +176,9 @@ func runMount(args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if *ttl <= 0 {
+		return fmt.Errorf("--list-ttl は正の時間にしてください: %v", *ttl)
+	}
 
 	path, err := config.DefaultPath()
 	if err != nil {

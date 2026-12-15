@@ -101,3 +101,21 @@ func TestRemoveStaleUploadsDeletesOnlyUploadTempFiles(t *testing.T) {
 		t.Errorf("missing dir: %v", err)
 	}
 }
+
+func TestMountRejectsNonPositiveListTTLAndCacheSize(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, args := range [][]string{
+		{"--list-ttl", "0s"},
+		{"--list-ttl", "-1s"},
+		{"--cache-size", "0"},
+		{"--cache-size", "-1"},
+	} {
+		code, _, stderr := runCmd(t, "", append(append([]string{"mount"}, args...), t.TempDir())...)
+		if code != 1 {
+			t.Errorf("%v: exit code = %d, want 1", args, code)
+		}
+		if stderr == "" {
+			t.Errorf("%v: stderr is empty, want an error message", args)
+		}
+	}
+}

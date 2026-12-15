@@ -1,4 +1,4 @@
-// Package names decides unique display names for the entries of one directory.
+// Package names は一つのディレクトリ内の項目に重ならない表示名を付ける。
 package names
 
 import (
@@ -15,7 +15,7 @@ type Item struct {
 	CreatedAt time.Time
 }
 
-// Assign maps each item ID to its display name. Folders and files share one namespace.
+// Assign は項目の ID ごとの表示名を返す。フォルダとファイルは同じ名前空間を共有する。
 func Assign(items []Item) map[string]string {
 	sorted := slices.Clone(items)
 	slices.SortFunc(sorted, func(a, b Item) int {
@@ -25,8 +25,8 @@ func Assign(items []Item) map[string]string {
 		return strings.Compare(a.ID, b.ID)
 	})
 
-	// Every item's own name is reserved up front so that an older duplicate's
-	// suffix never takes the name a newer item really has.
+	// 全項目の本来の名前を先に予約しておく。古い重複に付ける連番の名前が、
+	// 新しい項目が本当に持っている名前を奪わないようにするため。
 	reserved := make(map[string]bool, len(sorted))
 	for _, it := range sorted {
 		reserved[displayName(it.Name)] = true

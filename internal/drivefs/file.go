@@ -27,6 +27,7 @@ var (
 	_ fs.NodeGetattrer = (*fileNode)(nil)
 	_ fs.NodeOpener    = (*fileNode)(nil)
 	_ fs.NodeStatfser  = (*fileNode)(nil)
+	_ fs.NodeSetattrer = (*fileNode)(nil)
 )
 
 func (n *fileNode) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) syscall.Errno {

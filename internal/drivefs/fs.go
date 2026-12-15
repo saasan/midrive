@@ -31,12 +31,14 @@ type Options struct {
 type filesystem struct {
 	opts      Options
 	downloads *semaphore.Weighted
+	protect   *protector
 }
 
 func Mount(dir string, opts Options) (*fuse.Server, error) {
 	fsys := &filesystem{
 		opts:      opts,
 		downloads: semaphore.NewWeighted(int64(opts.Downloads)),
+		protect:   newProtector(opts.Client),
 	}
 	// カーネルの dentry / 属性キャッシュを ListTTL より長くすると、
 	// dirNode の一覧を取り直してもカーネルが古い名前と inode を使い続ける。

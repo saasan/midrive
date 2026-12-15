@@ -2,6 +2,7 @@ package misskey
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -65,7 +66,9 @@ func (c *Client) DeleteFolder(ctx context.Context, id string) error {
 // force=true を付けないと、同じ md5 の既存ファイルが返り新しいファイルが作られない。
 func (c *Client) UploadFile(ctx context.Context, path, name string, folderID *string) (DriveFile, error) {
 	var out DriveFile
-	err := c.retry(ctx, func() (time.Duration, error) {
+	// 5xx では再試行しない: force=true の作成は冪等でなく、CDN の 502/504/524 は
+	// サーバーがファイルを保存し終えた後にも返ってくるので、送り直すと二重にできる。
+	err := c.retry(ctx, "drive/files/create", isRateLimited, func() (time.Duration, error) {
 		return c.uploadOnce(ctx, path, name, folderID, &out)
 	})
 	return out, err
@@ -95,6 +98,7 @@ func (c *Client) uploadOnce(ctx context.Context, path, name string, folderID *st
 	return wait, err
 }
 
+// フィールドはファイルより前に書く。後ろにあると Misskey はアップロードを受け付けない。
 func writeUploadForm(mw *multipart.Writer, file io.Reader, name string, folderID *string) error {
 	fields := [][2]string{{"name", name}, {"force", "true"}}
 	if folderID != nil {
@@ -160,19 +164,48 @@ func (c *Client) Meta(ctx context.Context) (Meta, error) {
 	return out, err
 }
 
+var errDownloadStalled = errors.New("misskey: download stalled")
+
 // Bearer を付けない: url は外部ストレージ (CDN) を指すことがあり、トークンを送ってはならない。
 func (c *Client) Download(ctx context.Context, url string, w io.Writer) error {
-	return c.retry(ctx, func() (time.Duration, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return 0, err
-		}
-		return c.roundTrip(req, func(body io.Reader) error {
-			_, err := io.Copy(w, body)
-			if err != nil {
-				return fmt.Errorf("misskey: download %s: %w", url, err)
-			}
-			return nil
-		})
+	return c.retry(ctx, url, isRetryable, func() (time.Duration, error) {
+		return c.downloadOnce(ctx, url, w)
 	})
+}
+
+// 本文が downloadIdle の間届かなければ打ち切る。呼び出し側の ctx は共有の取得のため
+// 取り消されないので、止まった接続を待ち続けないようにする。
+func (c *Client) downloadOnce(ctx context.Context, url string, w io.Writer) (time.Duration, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, err
+	}
+	return c.roundTrip(req, func(body io.Reader) error {
+		idle := time.AfterFunc(c.downloadIdle, func() { cancel(errDownloadStalled) })
+		defer idle.Stop()
+		_, err := io.Copy(w, &idleReader{r: body, idle: idle, timeout: c.downloadIdle})
+		if err != nil {
+			if cause := context.Cause(ctx); errors.Is(cause, errDownloadStalled) {
+				err = cause
+			}
+			return fmt.Errorf("misskey: download %s: %w", url, err)
+		}
+		return nil
+	})
+}
+
+type idleReader struct {
+	r       io.Reader
+	idle    *time.Timer
+	timeout time.Duration
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.idle.Reset(r.timeout)
+	}
+	return n, err
 }

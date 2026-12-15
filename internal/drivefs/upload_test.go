@@ -188,6 +188,22 @@ func TestUploadRetriesOnRateLimit(t *testing.T) {
 	}
 }
 
+func TestUploadFailsCloseWithoutResendingAfterServerError(t *testing.T) {
+	mnt, fake := mountFake(t)
+	readDir(t, mnt)
+	fake.FailNext("drive/files/create", 1, 502, "")
+
+	writeErr, closeErr := writeAndClose(filepath.Join(mnt, "new.jpg"), []byte("data"))
+
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	wantErrno(t, "Close", closeErr, syscall.EIO)
+	if n := fake.Calls("drive/files/create"); n != 1 {
+		t.Fatalf("drive/files/create calls = %d, want 1", n)
+	}
+}
+
 func TestUploadLeavesNoTempFiles(t *testing.T) {
 	tmp := filepath.Join(t.TempDir(), "not-yet-created")
 	mnt, fake := mountFake(t, func(o *Options) { o.TempDir = tmp; o.MaxFileSize = 10 })

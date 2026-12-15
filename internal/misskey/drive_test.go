@@ -378,3 +378,16 @@ func TestMiAuthCheckReturnsTokenOnceApproved(t *testing.T) {
 		t.Fatalf("after approval: %+v, %v", out, err)
 	}
 }
+
+func TestUploadFileDoesNotRetryServerErrors(t *testing.T) {
+	c, srv := newClient(t)
+	srv.FailNext("drive/files/create", 1, 502, "")
+
+	_, err := c.UploadFile(context.Background(), writeTemp(t, []byte("x")), "a.txt", nil)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if n := srv.Calls("drive/files/create"); n != 1 {
+		t.Fatalf("calls = %d, want 1 (a retry could store the file twice)", n)
+	}
+}

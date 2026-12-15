@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,6 +23,11 @@ type Client struct {
 	httpClient  *http.Client
 	maxAttempts int
 	retryBase   time.Duration
+	// slowWait を超える再試行待ちはログに出す。待ちの上限は設けない: Misskey のレート制限は
+	// 1 時間単位の固定枠なので、打ち切るとアップロードがまとめて失敗する。
+	slowWait     time.Duration
+	logf         func(format string, args ...any)
+	downloadIdle time.Duration
 }
 
 type Option func(*Client)
@@ -54,12 +60,15 @@ func New(host, token string, opts ...Option) *Client {
 	}
 	base = strings.TrimRight(base, "/")
 	c := &Client{
-		baseURL:     base,
-		host:        host,
-		token:       token,
-		httpClient:  newDefaultHTTPClient(),
-		maxAttempts: 5,
-		retryBase:   time.Second,
+		baseURL:      base,
+		host:         host,
+		token:        token,
+		httpClient:   newDefaultHTTPClient(),
+		maxAttempts:  5,
+		retryBase:    time.Second,
+		slowWait:     5 * time.Second,
+		logf:         log.Printf,
+		downloadIdle: 60 * time.Second,
 	}
 	if u, err := url.Parse(base); err == nil {
 		c.host = u.Host
@@ -83,7 +92,7 @@ func (c *Client) Call(ctx context.Context, endpoint string, req, resp any) error
 		}
 	}
 
-	return c.retry(ctx, func() (time.Duration, error) {
+	return c.retry(ctx, endpoint, isRetryable, func() (time.Duration, error) {
 		httpReq, err := c.newRequest(ctx, endpoint, bytes.NewReader(body))
 		if err != nil {
 			return 0, err
@@ -93,15 +102,18 @@ func (c *Client) Call(ctx context.Context, endpoint string, req, resp any) error
 	})
 }
 
-func (c *Client) retry(ctx context.Context, attemptFn func() (time.Duration, error)) error {
+func (c *Client) retry(ctx context.Context, endpoint string, retryable func(error) bool, attemptFn func() (time.Duration, error)) error {
 	for attempt := 1; ; attempt++ {
 		retryAfter, err := attemptFn()
-		if err == nil || !isRetryable(err) || attempt >= c.maxAttempts {
+		if err == nil || !retryable(err) || attempt >= c.maxAttempts {
 			return err
 		}
 		wait := retryAfter
 		if wait == 0 {
 			wait = c.retryBase << (attempt - 1)
+		}
+		if wait > c.slowWait {
+			c.logf("%s: %sのため %v 待ちます", endpoint, retryReason(err), wait)
 		}
 		timer := time.NewTimer(wait)
 		select {
@@ -114,11 +126,26 @@ func (c *Client) retry(ctx context.Context, attemptFn func() (time.Duration, err
 }
 
 func isRetryable(err error) bool {
+	return isRateLimited(err) || statusOf(err) >= 500
+}
+
+func isRateLimited(err error) bool {
+	return statusOf(err) == http.StatusTooManyRequests
+}
+
+func statusOf(err error) int {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
-		return false
+		return 0
 	}
-	return apiErr.Status == http.StatusTooManyRequests || apiErr.Status >= 500
+	return apiErr.Status
+}
+
+func retryReason(err error) string {
+	if isRateLimited(err) {
+		return "レート制限"
+	}
+	return "サーバーエラー"
 }
 
 func (c *Client) newRequest(ctx context.Context, endpoint string, body io.Reader) (*http.Request, error) {

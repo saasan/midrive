@@ -1,9 +1,12 @@
 package misskey
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -201,5 +204,110 @@ func TestDefaultClientBoundsConnectAndResponseHeaderWaitsWithoutWholeRequestTime
 	}
 	if tr.DialContext == nil {
 		t.Error("DialContext must be set with a connect timeout")
+	}
+}
+
+func TestLongRetryWaitIsLoggedWithEndpointAndDuration(t *testing.T) {
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(429)
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	var logged []string
+	c := New(srv.URL, "t", WithRetry(3, time.Millisecond))
+	c.slowWait = 500 * time.Millisecond
+	c.logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	if err := c.Call(context.Background(), "drive/files/create", nil, &struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(logged) != 1 || logged[0] != "drive/files/create: レート制限のため 1s 待ちます" {
+		t.Fatalf("logged = %q", logged)
+	}
+}
+
+func TestShortRetryWaitIsNotLogged(t *testing.T) {
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) == 1 {
+			w.WriteHeader(429)
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	var logged []string
+	c := New(srv.URL, "t", WithRetry(3, time.Millisecond))
+	c.logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	if err := c.Call(context.Background(), "x", nil, &struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(logged) != 0 {
+		t.Fatalf("logged = %q, want nothing", logged)
+	}
+}
+
+func TestDefaultClientLogsRetryWaitsOverFiveSeconds(t *testing.T) {
+	if got := New("example.invalid", "t").slowWait; got != 5*time.Second {
+		t.Fatalf("slowWait = %v, want 5s", got)
+	}
+}
+
+func TestDownloadFailsWhenBodyStalls(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "10")
+		w.Write([]byte("abc"))
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	c := New(srv.URL, "t")
+	c.downloadIdle = 100 * time.Millisecond
+	start := time.Now()
+	err := c.Download(context.Background(), srv.URL+"/files/x", io.Discard)
+	if !errors.Is(err, errDownloadStalled) {
+		t.Fatalf("err = %v, want stalled", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("took %v", d)
+	}
+}
+
+func TestDownloadKeepsGoingWhileBytesArrive(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for i := 0; i < 5; i++ {
+			w.Write([]byte("x"))
+			w.(http.Flusher).Flush()
+			time.Sleep(60 * time.Millisecond)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "t")
+	c.downloadIdle = 150 * time.Millisecond
+	var buf bytes.Buffer
+	if err := c.Download(context.Background(), srv.URL+"/files/x", &buf); err != nil {
+		t.Fatal(err)
+	}
+	if buf.String() != "xxxxx" {
+		t.Fatalf("got %q", buf.String())
+	}
+}
+
+func TestDefaultDownloadIdleTimeoutIsOneMinute(t *testing.T) {
+	if got := New("example.invalid", "t").downloadIdle; got != 60*time.Second {
+		t.Fatalf("downloadIdle = %v, want 60s", got)
 	}
 }

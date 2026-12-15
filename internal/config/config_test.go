@@ -88,3 +88,54 @@ func TestDefaultPathFallsBackToHomeDotConfig(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestSaveReplacesWorldReadableConfigWith0600FileAndLeavesNoTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte("host = \"old\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(path, Config{Host: "h", Token: "secret"}); err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(path)
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("file mode = %v, want 0600", fi.Mode().Perm())
+	}
+	got, err := Load(path)
+	if err != nil || got.Token != "secret" {
+		t.Errorf("got %+v, err %v", got, err)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Errorf("unexpected files in dir: %v", entries)
+	}
+}
+
+func TestSaveTightensExistingConfigDirButNotItsParent(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(parent, "midrive")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(filepath.Join(dir, "config.toml"), Config{Host: "h"}); err != nil {
+		t.Fatal(err)
+	}
+	di, _ := os.Stat(dir)
+	if di.Mode().Perm() != 0o700 {
+		t.Errorf("dir mode = %v, want 0700", di.Mode().Perm())
+	}
+	pi, _ := os.Stat(parent)
+	if pi.Mode().Perm() != 0o755 {
+		t.Errorf("parent mode = %v, want unchanged 0755", pi.Mode().Perm())
+	}
+}

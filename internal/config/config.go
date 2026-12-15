@@ -42,16 +42,34 @@ func Load(path string) (Config, error) {
 }
 
 func Save(path string, c Config) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	// MkdirAll は既存ディレクトリの権限を変えない。
+	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
 	}
 	var buf bytes.Buffer
 	if err := toml.NewEncoder(&buf).Encode(c); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+	// 既存ファイルへ直接書くと、0600 に締める前にトークンが広い権限のファイルへ入る。
+	// 0600 で新規作成した一時ファイルを rename で差し替える。
+	tmp, err := os.OpenFile(filepath.Join(dir, ".config.toml.tmp"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return err
 	}
-	// WriteFile は既存ファイルの権限を変えない。トークンを含むので必ず締める。
-	return os.Chmod(path, 0o600)
+	tmpName := tmp.Name()
+	_, werr := tmp.Write(buf.Bytes())
+	cerr := tmp.Close()
+	if err := errors.Join(werr, cerr); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return nil
 }

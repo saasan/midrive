@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -36,6 +37,16 @@ func WithRetry(maxAttempts int, base time.Duration) Option {
 	}
 }
 
+// 全体の Timeout は付けない: 最大 500 MB のアップロードやダウンロードが
+// 途中で打ち切られるため。代わりに接続と応答待ちだけを区切る。
+func newDefaultHTTPClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	t.TLSHandshakeTimeout = 10 * time.Second
+	t.ResponseHeaderTimeout = 120 * time.Second
+	return &http.Client{Transport: t}
+}
+
 func New(host, token string, opts ...Option) *Client {
 	base := host
 	if !strings.Contains(host, "://") {
@@ -46,7 +57,7 @@ func New(host, token string, opts ...Option) *Client {
 		baseURL:     base,
 		host:        host,
 		token:       token,
-		httpClient:  http.DefaultClient,
+		httpClient:  newDefaultHTTPClient(),
 		maxAttempts: 5,
 		retryBase:   time.Second,
 	}

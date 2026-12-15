@@ -180,3 +180,26 @@ func TestNewUsesHTTPSForBareHost(t *testing.T) {
 		t.Errorf("baseURL = %q", c.baseURL)
 	}
 }
+
+func TestDefaultClientBoundsConnectAndResponseHeaderWaitsWithoutWholeRequestTimeout(t *testing.T) {
+	h := New("example.invalid", "tok").httpClient
+	if h.Timeout != 0 {
+		t.Errorf("Timeout = %v, want none (large transfers)", h.Timeout)
+	}
+	tr, ok := h.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("Transport = %T, want *http.Transport", h.Transport)
+	}
+	if tr == http.DefaultTransport {
+		t.Error("Transport must be a clone, not the shared DefaultTransport")
+	}
+	if tr.TLSHandshakeTimeout != 10*time.Second {
+		t.Errorf("TLSHandshakeTimeout = %v, want 10s", tr.TLSHandshakeTimeout)
+	}
+	if tr.ResponseHeaderTimeout != 120*time.Second {
+		t.Errorf("ResponseHeaderTimeout = %v, want 120s", tr.ResponseHeaderTimeout)
+	}
+	if tr.DialContext == nil {
+		t.Error("DialContext must be set with a connect timeout")
+	}
+}

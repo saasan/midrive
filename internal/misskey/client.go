@@ -72,8 +72,19 @@ func (c *Client) Call(ctx context.Context, endpoint string, req, resp any) error
 		}
 	}
 
+	return c.retry(ctx, func() (time.Duration, error) {
+		httpReq, err := c.newRequest(ctx, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return 0, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		return c.send(httpReq, endpoint, resp)
+	})
+}
+
+func (c *Client) retry(ctx context.Context, attemptFn func() (time.Duration, error)) error {
 	for attempt := 1; ; attempt++ {
-		retryAfter, err := c.do(ctx, endpoint, body, resp)
+		retryAfter, err := attemptFn()
 		if err == nil || !isRetryable(err) || attempt >= c.maxAttempts {
 			return err
 		}
@@ -99,14 +110,29 @@ func isRetryable(err error) bool {
 	return apiErr.Status == http.StatusTooManyRequests || apiErr.Status >= 500
 }
 
-func (c *Client) do(ctx context.Context, endpoint string, body []byte, resp any) (time.Duration, error) {
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/"+endpoint, bytes.NewReader(body))
+func (c *Client) newRequest(ctx context.Context, endpoint string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/"+endpoint, body)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	return req, nil
+}
 
+func (c *Client) send(httpReq *http.Request, endpoint string, resp any) (time.Duration, error) {
+	return c.roundTrip(httpReq, func(body io.Reader) error {
+		if resp == nil {
+			_, _ = io.Copy(io.Discard, body)
+			return nil
+		}
+		if err := json.NewDecoder(body).Decode(resp); err != nil {
+			return fmt.Errorf("misskey: decode %s response: %w", endpoint, err)
+		}
+		return nil
+	})
+}
+
+func (c *Client) roundTrip(httpReq *http.Request, onSuccess func(io.Reader) error) (time.Duration, error) {
 	httpResp, err := c.httpClient.Do(httpReq)
 	if err != nil {
 		return 0, err
@@ -128,14 +154,11 @@ func (c *Client) do(ctx context.Context, endpoint string, body []byte, resp any)
 		return parseRetryAfter(httpResp.Header.Get("Retry-After")), apiErr
 	}
 
-	if resp == nil || httpResp.StatusCode == http.StatusNoContent {
+	if httpResp.StatusCode == http.StatusNoContent {
 		_, _ = io.Copy(io.Discard, httpResp.Body)
 		return 0, nil
 	}
-	if err := json.NewDecoder(httpResp.Body).Decode(resp); err != nil {
-		return 0, fmt.Errorf("misskey: decode %s response: %w", endpoint, err)
-	}
-	return 0, nil
+	return 0, onSuccess(httpResp.Body)
 }
 
 // 秒数形式だけを解釈する。HTTP 日付形式は無視して指数バックオフに任せる。

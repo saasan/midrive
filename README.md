@@ -50,13 +50,13 @@ fusermount3 -u ~/Misskey
 ## 起動時の自動マウント
 
 ```sh
-mkdir -p ~/Misskey ~/.config/systemd/user
+mkdir -p ~/.config/systemd/user
 cp contrib/systemd/midrive.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now midrive.service
 ```
 
-先に `midrive login` を済ませ、`~/.local/bin/midrive` にインストールしておいてください。
+先に `midrive login` を済ませ、`~/.local/bin/midrive` にインストールしておいてください。マウント先の `~/Misskey` はユニットが作ります。停止時はプログラム自身がアンマウントします (使用中で外せないときは遅延アンマウントします)。失敗したときは 10 秒後に再起動しますが、未ログインのときは再起動しません。
 
 ## 動作のルール
 

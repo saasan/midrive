@@ -21,8 +21,8 @@ func runCmd(t *testing.T, stdin string, args ...string) (code int, stdout, stder
 func TestMountWithoutLoginFails(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	code, _, stderr := runCmd(t, "", "mount", t.TempDir())
-	if code != 1 {
-		t.Errorf("exit code = %d, want 1", code)
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2 (not restarted by systemd)", code)
 	}
 	if !strings.Contains(stderr, "midrive login") {
 		t.Errorf("stderr = %q, want a hint to run midrive login", stderr)
@@ -76,9 +76,28 @@ func TestParseSizeAcceptsBinaryUnitsAndPlainBytes(t *testing.T) {
 			t.Errorf("parseSize(%q) = %d, %v; want %d", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "abc", "-1GiB", "0", "2GB"} {
+	for _, in := range []string{"", "abc", "-1GiB", "0", "2GB", "9223372036854775807GiB"} {
 		if _, err := parseSize(in); err == nil {
 			t.Errorf("parseSize(%q) succeeded, want error", in)
 		}
+	}
+}
+
+func TestRemoveStaleUploadsDeletesOnlyUploadTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"upload-123", "upload-abc", "other"} {
+		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := removeStaleUploads(dir); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 || entries[0].Name() != "other" {
+		t.Errorf("remaining = %v, want only \"other\"", entries)
+	}
+	if err := removeStaleUploads(filepath.Join(dir, "missing")); err != nil {
+		t.Errorf("missing dir: %v", err)
 	}
 }

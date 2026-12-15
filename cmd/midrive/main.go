@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -17,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanwen/go-fuse/v2/fuse"
 	"golang.org/x/term"
 
 	"midrive/internal/auth"
@@ -24,6 +26,16 @@ import (
 	"midrive/internal/config"
 	"midrive/internal/drivefs"
 	"midrive/internal/misskey"
+)
+
+// systemd の RestartPreventExitStatus と対応する。未ログインは再起動しても直らない。
+const exitNotLoggedIn = 2
+
+var errNotLoggedIn = errors.New("ログインしていません。先に midrive login を実行してください")
+
+const (
+	unmountRetries   = 6
+	unmountRetryWait = 500 * time.Millisecond
 )
 
 const (
@@ -56,6 +68,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case errors.Is(err, flag.ErrHelp):
 		return 2
+	case errors.Is(err, errNotLoggedIn):
+		fmt.Fprintln(stderr, err)
+		return exitNotLoggedIn
 	default:
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -71,22 +86,29 @@ func runLogin(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
+	// トークンの入力中は NotifyContext を入れない: ReadPassword は ISIG を残すので、
+	// 先に入れると Ctrl+C が握りつぶされて入力を中断できなくなる。
 	var token string
 	var err error
 	if *useToken {
 		token, err = readToken(stdin, stderr)
-	} else {
+		if err != nil {
+			return err
+		}
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if !*useToken {
 		base := *host
 		if !strings.Contains(base, "://") {
 			base = "https://" + base
 		}
 		token, err = auth.LoginMiAuth(ctx, base, openBrowser)
-	}
-	if err != nil {
-		return err
+		if err != nil {
+			return err
+		}
 	}
 
 	user, err := auth.VerifyToken(ctx, misskey.New(*host, token))
@@ -164,7 +186,7 @@ func runMount(args []string, stderr io.Writer) error {
 		return err
 	}
 	if cfg.Token == "" {
-		return errors.New("ログインしていません。先に midrive login を実行してください")
+		return errNotLoggedIn
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -184,6 +206,11 @@ func runMount(args []string, stderr io.Writer) error {
 		return err
 	}
 
+	uploadDir := filepath.Join(hostDir, "uploads")
+	if err := removeStaleUploads(uploadDir); err != nil {
+		return err
+	}
+
 	server, err := drivefs.Mount(dir, drivefs.Options{
 		Client:      client,
 		Cache:       contentCache,
@@ -192,7 +219,7 @@ func runMount(args []string, stderr io.Writer) error {
 		Downloads:   defaultTransfers,
 		MaxFileSize: meta.MaxFileSize,
 		// 中身キャッシュの退避はサブディレクトリを見ないので、アップロード途中の一時ファイルは消されない。
-		TempDir: filepath.Join(hostDir, "uploads"),
+		TempDir: uploadDir,
 		UID:     uint32(os.Getuid()),
 		GID:     uint32(os.Getgid()),
 	})
@@ -207,11 +234,40 @@ func runMount(args []string, stderr io.Writer) error {
 	}()
 	select {
 	case <-ctx.Done():
-		if err := server.Unmount(); err != nil {
-			return fmt.Errorf("アンマウントできませんでした: %w", err)
-		}
-		<-waited
+		unmount(dir, server, waited, stderr)
 	case <-waited:
+	}
+	return nil
+}
+
+// 使用中 (EBUSY) だと Unmount は失敗する。何も試さず終了すると、
+// 「Transport endpoint is not connected」のマウントポイントが残る。
+func unmount(dir string, server *fuse.Server, waited <-chan struct{}, stderr io.Writer) {
+	var err error
+	for i := 0; i < unmountRetries; i++ {
+		if err = server.Unmount(); err == nil {
+			<-waited
+			return
+		}
+		time.Sleep(unmountRetryWait)
+	}
+	fmt.Fprintf(stderr, "アンマウントできなかったため、遅延アンマウントします: %v\n", err)
+	if out, lerr := exec.Command("fusermount3", "-u", "-z", dir).CombinedOutput(); lerr != nil {
+		fmt.Fprintf(stderr, "遅延アンマウントにも失敗しました: %v: %s\n", lerr, out)
+		return
+	}
+	fmt.Fprintln(stderr, "遅延アンマウントしました。使用中のファイルが閉じられると切り離されます")
+}
+
+func removeStaleUploads(dir string) error {
+	stale, err := filepath.Glob(filepath.Join(dir, "upload-*"))
+	if err != nil {
+		return err
+	}
+	for _, p := range stale {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return nil
 }
@@ -246,7 +302,7 @@ func parseSize(s string) (int64, error) {
 		}
 	}
 	n, err := strconv.ParseInt(strings.TrimSpace(num), 10, 64)
-	if err != nil || n <= 0 {
+	if err != nil || n <= 0 || n > math.MaxInt64/factor {
 		return 0, fmt.Errorf("サイズが正しくありません: %q (例: 2GiB, 500MiB, バイト数)", s)
 	}
 	return n * factor, nil

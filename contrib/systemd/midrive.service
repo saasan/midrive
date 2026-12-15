@@ -1,11 +1,13 @@
 [Unit]
 Description=MiDrive (Misskey ドライブのマウント)
-After=network-online.target
-Wants=network-online.target
 
 [Service]
+ExecStartPre=/usr/bin/mkdir -p %h/Misskey
 ExecStart=%h/.local/bin/midrive mount %h/Misskey
-ExecStop=/usr/bin/fusermount3 -u %h/Misskey
+Restart=on-failure
+RestartSec=10
+# 未ログイン (終了コード 2) は再起動しても直らない
+RestartPreventExitStatus=2
 
 [Install]
 WantedBy=default.target

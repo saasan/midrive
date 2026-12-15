@@ -106,7 +106,8 @@ func (d *dirNode) Rename(ctx context.Context, name string, newParent fs.InodeEmb
 	if flags&fs.RENAME_EXCHANGE != 0 {
 		return syscall.EINVAL
 	}
-	if isHidden(newName) {
+	// 隠し名でも、元から付いている名前のままの移動は新しく作るのではないので通す。
+	if isHidden(newName) && newName != name {
 		return syscall.EPERM
 	}
 	dst, ok := newParent.(*dirNode)
@@ -131,10 +132,10 @@ func (d *dirNode) Rename(ctx context.Context, name string, newParent fs.InodeEmb
 		return syscall.EEXIST
 	}
 
-	// 表示名は重複のずらしや ／ への置換を含むので、名前を変えない移動では Misskey 上の元の名前を送る。
-	misskeyName := newName
-	if newName == name {
-		misskeyName = src.name()
+	// 表示名は重複のずらしや ／ への置換を含むので、名前を変えない移動では名前を送らず Misskey 上の元の名前を保つ。
+	var misskeyName *string
+	if newName != name {
+		misskeyName = &newName
 	}
 	moved, err := d.move(ctx, src, misskeyName, dst)
 	if err != nil {
@@ -145,7 +146,7 @@ func (d *dirNode) Rename(ctx context.Context, name string, newParent fs.InodeEmb
 	return fs.OK
 }
 
-func (d *dirNode) move(ctx context.Context, src entry, name string, dst *dirNode) (entry, error) {
+func (d *dirNode) move(ctx context.Context, src entry, name *string, dst *dirNode) (entry, error) {
 	client := d.fsys.opts.Client
 	if src.folder != nil {
 		folder, err := client.UpdateFolder(ctx, src.folder.ID, name, dst.folderID)

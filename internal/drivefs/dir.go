@@ -38,7 +38,7 @@ func (e entry) id() string {
 	return e.file.ID
 }
 
-// name は表示名ではなく Misskey 上の元の名前。名前を変えない移動でこれを保つため。
+// name は表示名ではなく Misskey 上の元の名前。
 func (e entry) name() string {
 	if e.folder != nil {
 		return e.folder.Name

@@ -127,7 +127,7 @@ func TestUpdateFileToRootSendsExplicitNull(t *testing.T) {
 	folder := srv.AddFolder("dir", nil)
 	f := srv.AddFile("cat.jpg", &folder.ID, []byte("x"))
 
-	moved, err := c.UpdateFile(context.Background(), f.ID, "cat.jpg", nil)
+	moved, err := c.UpdateFile(context.Background(), f.ID, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestUpdateFolderToRootSendsExplicitNull(t *testing.T) {
 	outer := srv.AddFolder("outer", nil)
 	inner := srv.AddFolder("inner", &outer.ID)
 
-	moved, err := c.UpdateFolder(context.Background(), inner.ID, "inner", nil)
+	moved, err := c.UpdateFolder(context.Background(), inner.ID, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +163,33 @@ func TestUpdateFolderToRootSendsExplicitNull(t *testing.T) {
 	req := srv.Requests("drive/folders/update")[0]
 	if v, ok := req["parentId"]; !ok || v != nil {
 		t.Fatalf("parentId in request = %v (present=%v), want explicit null", v, ok)
+	}
+}
+
+func TestUpdateFileAndFolderOmitNameWhenUnchanged(t *testing.T) {
+	c, srv := newClient(t)
+	dst := srv.AddFolder("dst", nil)
+	f := srv.AddFile("a..b", nil, []byte("x"))
+	d := srv.AddFolder("c..d", nil)
+	ctx := context.Background()
+
+	if _, err := c.UpdateFile(ctx, f.ID, nil, &dst.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.UpdateFolder(ctx, d.ID, nil, &dst.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, endpoint := range []string{"drive/files/update", "drive/folders/update"} {
+		if v, ok := srv.Requests(endpoint)[0]["name"]; ok {
+			t.Fatalf("%s sent name %v, want it omitted", endpoint, v)
+		}
+	}
+	if got, _, _ := srv.File(f.ID); got.Name != "a..b" {
+		t.Fatalf("file name = %q", got.Name)
+	}
+	if got, _ := srv.Folder(d.ID); got.Name != "c..d" {
+		t.Fatalf("folder name = %q", got.Name)
 	}
 }
 
@@ -267,7 +294,8 @@ func TestCreateFolderAndUpdateFolderRename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	renamed, err := c.UpdateFolder(ctx, f.ID, "renamed", nil)
+	newName := "renamed"
+	renamed, err := c.UpdateFolder(ctx, f.ID, &newName, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

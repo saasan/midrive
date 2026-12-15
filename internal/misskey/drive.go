@@ -52,10 +52,16 @@ func (c *Client) CreateFolder(ctx context.Context, name string, parentID *string
 	return out, err
 }
 
-// nil の parentId も null として必ず送る。キーを省くと Misskey は「変更なし」と解釈し、ルートへ移動できない。
-func (c *Client) UpdateFolder(ctx context.Context, id, name string, parentID *string) (DriveFolder, error) {
+// name が nil なら名前を送らない。送るとサーバーは今の名前も検査し直し、
+// 「..」などを含む既存の名前のフォルダは移動すらできなくなる。
+// nil の parentId は null として必ず送る。キーを省くと Misskey は「変更なし」と解釈し、ルートへ移動できない。
+func (c *Client) UpdateFolder(ctx context.Context, id string, name, parentID *string) (DriveFolder, error) {
+	req := map[string]any{"folderId": id, "parentId": parentID}
+	if name != nil {
+		req["name"] = *name
+	}
 	var out DriveFolder
-	err := c.Call(ctx, "drive/folders/update", map[string]any{"folderId": id, "name": name, "parentId": parentID}, &out)
+	err := c.Call(ctx, "drive/folders/update", req, &out)
 	return out, err
 }
 
@@ -119,10 +125,14 @@ func writeUploadForm(mw *multipart.Writer, file io.Reader, name string, folderID
 	return mw.Close()
 }
 
-// nil の folderId も null として必ず送る。理由は UpdateFolder と同じ。
-func (c *Client) UpdateFile(ctx context.Context, id, name string, folderID *string) (DriveFile, error) {
+// name と folderId の扱いは UpdateFolder と同じ。
+func (c *Client) UpdateFile(ctx context.Context, id string, name, folderID *string) (DriveFile, error) {
+	req := map[string]any{"fileId": id, "folderId": folderID}
+	if name != nil {
+		req["name"] = *name
+	}
 	var out DriveFile
-	err := c.Call(ctx, "drive/files/update", map[string]any{"fileId": id, "name": name, "folderId": folderID}, &out)
+	err := c.Call(ctx, "drive/files/update", req, &out)
 	return out, err
 }
 

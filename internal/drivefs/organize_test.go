@@ -226,6 +226,35 @@ func TestRenameToDotNameRejected(t *testing.T) {
 	}
 }
 
+func TestMoveKeepsExistingDotName(t *testing.T) {
+	mnt, fake := mountFake(t)
+	other := fake.AddFolder("other", nil)
+	f := fake.AddFile(".hidden", nil, []byte("x"))
+
+	if err := os.Rename(filepath.Join(mnt, ".hidden"), filepath.Join(mnt, "other", ".hidden")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := remoteFile(t, fake, f.ID)
+	if got.Name != ".hidden" || folderIDOf(got.FolderID) != other.ID {
+		t.Fatalf("file = {Name: %q, FolderID: %s}, want {.hidden, %s}", got.Name, folderIDOf(got.FolderID), other.ID)
+	}
+}
+
+func TestMoveWithoutRenamingLeavesMisskeyNameUntouched(t *testing.T) {
+	mnt, fake := mountFake(t)
+	fake.AddFolder("other", nil)
+	fake.AddFile("a..b.jpg", nil, []byte("x"))
+
+	if err := os.Rename(filepath.Join(mnt, "a..b.jpg"), filepath.Join(mnt, "other", "a..b.jpg")); err != nil {
+		t.Fatal(err)
+	}
+
+	if v, ok := fake.Requests("drive/files/update")[0]["name"]; ok {
+		t.Fatalf("sent name %v, want it omitted so the server does not re-validate it", v)
+	}
+}
+
 func TestTruncateExistingFileRejected(t *testing.T) {
 	mnt, fake := mountFake(t)
 	f := fake.AddFile("a.jpg", nil, []byte("12345"))

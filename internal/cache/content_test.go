@@ -230,7 +230,63 @@ func TestOpenedFileStaysReadableAfterEviction(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.Close()
+	if _, err := os.Stat(filepath.Join(filepath.Dir(f.Name()), "first")); !os.IsNotExist(err) {
+		t.Fatalf("first should be evicted, stat err = %v", err)
+	}
 	if got := readAll(t, f); !strings.HasPrefix(got, "aaaaaa") {
 		t.Fatalf("content = %q", got)
+	}
+}
+
+func TestCancelledFirstCallerDoesNotFailOtherWaiters(t *testing.T) {
+	c, _ := newCache(t, 1<<20)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	fetch := func(ctx context.Context, w io.Writer) error {
+		close(started)
+		<-release
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return writeString("shared")(ctx, w)
+	}
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() {
+		_, err := c.Open(ctx1, "id", fetch)
+		first <- err
+	}()
+	<-started
+
+	type result struct {
+		content string
+		err     error
+	}
+	second := make(chan result, 1)
+	go func() {
+		f, err := c.Open(context.Background(), "id", fetch)
+		if err != nil {
+			second <- result{err: err}
+			return
+		}
+		second <- result{content: readAll(t, f)}
+	}()
+	time.Sleep(100 * time.Millisecond)
+
+	cancel1()
+	select {
+	case err := <-first:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("first err = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled caller stayed blocked")
+	}
+
+	close(release)
+	r := <-second
+	if r.err != nil || r.content != "shared" {
+		t.Fatalf("second = %q, %v", r.content, r.err)
 	}
 }

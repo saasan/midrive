@@ -47,7 +47,7 @@ func NewContentCache(dir string, maxBytes int64) (*ContentCache, error) {
 }
 
 // Open はキャッシュ済みの中身を読み取り専用で返す。なければ fetch で取得する。
-// 同じ ID への同時要求の fetch は1回にまとまり、その ctx は最初の呼び出し側のものが使われる。
+// 同じ ID への同時要求の fetch は1回にまとまる。fetch の ctx は呼び出し側のキャンセルを受け取らない。
 func (c *ContentCache) Open(ctx context.Context, fileID string, fetch func(ctx context.Context, w io.Writer) error) (*os.File, error) {
 	if fileID == "" || fileID == "." || fileID == ".." || strings.ContainsRune(fileID, '/') {
 		return nil, fmt.Errorf("invalid file id %q", fileID)
@@ -61,10 +61,18 @@ func (c *ContentCache) Open(ctx context.Context, fileID string, fetch func(ctx c
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
-		if _, err, _ := c.fetches.Do(fileID, func() (any, error) {
-			return nil, c.store(ctx, fileID, fetch)
-		}); err != nil {
-			return nil, err
+		// 取得は特定の呼び出し側のキャンセルから切り離す。最初の呼び出し側が
+		// 中断されても、待っている他の呼び出し側の取得を巻き込まないため。
+		ch := c.fetches.DoChan(fileID, func() (any, error) {
+			return nil, c.store(context.WithoutCancel(ctx), fileID, fetch)
+		})
+		select {
+		case res := <-ch:
+			if res.Err != nil {
+				return nil, res.Err
+			}
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
 	}
 	// 取得直後に他の追加で追い出され続けた場合のみ。

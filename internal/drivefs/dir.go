@@ -110,7 +110,8 @@ func (d *dirNode) refreshLocked(ctx context.Context) syscall.Errno {
 	if d.cached != nil && time.Since(d.fetchedAt) < d.fsys.opts.ListTTL {
 		return fs.OK
 	}
-	fetched, err := d.fetch(ctx)
+	// 取り直した一覧はこのディレクトリを待つ全員で共有するので、一つの要求への FUSE の割り込みで失敗させない。
+	fetched, err := d.fetch(context.WithoutCancel(ctx))
 	if err != nil {
 		return toErrno(err)
 	}
@@ -176,22 +177,35 @@ func (d *dirNode) reserveEntry(ctx context.Context, display string, e entry) sys
 	return fs.OK
 }
 
-// settleUpload は display がまだ u かその前の版 previous を指しているとき、または空いているときだけ、
-// result に差し替えるか (nil なら) 消す。一覧を取り直した後なら、display は別の項目を指していることがある。
-func (d *dirNode) settleUpload(display string, u *uploadNode, previous *misskey.DriveFile, result *entry) {
+// settleUpload は display がまだこのアップロードを指しているときだけ、result に差し替えるか (nil なら) 消し、
+// 差し替えたかどうかを返す。まだ一度も送っていなければ u か空き、送った版 previous があればその版を
+// 指しているときに限る。一覧を取り直した後や、名前の変更・削除の後は別の項目を指していることがある。
+func (d *dirNode) settleUpload(display string, u *uploadNode, previous *misskey.DriveFile, result *entry) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	current, exists := d.cached[display]
-	ours := !exists || current.upload == u ||
-		(previous != nil && current.file != nil && current.file.ID == previous.ID)
-	if !ours || d.cached == nil {
-		return
+	if !d.holdsUploadLocked(display, u, previous) || d.cached == nil {
+		return false
 	}
 	if result == nil {
 		delete(d.cached, display)
-		return
+	} else {
+		d.cached[display] = *result
 	}
-	d.cached[display] = *result
+	return true
+}
+
+func (d *dirNode) holdsUpload(display string, u *uploadNode, previous *misskey.DriveFile) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.holdsUploadLocked(display, u, previous)
+}
+
+func (d *dirNode) holdsUploadLocked(display string, u *uploadNode, previous *misskey.DriveFile) bool {
+	current, exists := d.cached[display]
+	if previous == nil {
+		return !exists || current.upload == u
+	}
+	return current.file != nil && current.file.ID == previous.ID
 }
 
 // relookup はカーネルに display を引き直させる。そうしないとカーネルは EntryTimeout の間、

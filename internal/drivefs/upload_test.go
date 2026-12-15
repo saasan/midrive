@@ -430,3 +430,32 @@ func TestMountRejectsOptionsThatCannotUpload(t *testing.T) {
 		}
 	}
 }
+
+func TestWritesAfterTheUploadedFileWasRenamedAreRejected(t *testing.T) {
+	mnt, fake := mountFake(t)
+	f, err := os.Create(filepath.Join(mnt, "draft.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte("v1")); err != nil {
+		t.Fatal(err)
+	}
+	dup, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Close(dup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(mnt, "draft.txt"), filepath.Join(mnt, "moved.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.Write([]byte("v2")); err != nil {
+		t.Fatal(err)
+	}
+	wantErrno(t, "Close", f.Close(), syscall.EIO)
+
+	time.Sleep(100 * time.Millisecond) // RELEASE が何も送らないことを確かめるため
+	wantSingleRemoteFile(t, fake, "moved.txt", []byte("v1"))
+}

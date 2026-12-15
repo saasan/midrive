@@ -211,6 +211,14 @@ func (h *uploadHandle) Release(ctx context.Context) syscall.Errno {
 
 func (h *uploadHandle) upload(ctx context.Context) syscall.Errno {
 	fsys := h.node.fsys
+	previous := h.uploaded
+	// 送った版が名前の変更・削除・置き換えで h.name から離れたら、残りの書き込みはどこにも置けない。
+	// 元の名前に作り直すと、消したはずのファイルが戻ったり、移した先と二重になったりする。
+	if previous != nil && !h.dir.holdsUpload(h.name, h.node, previous) {
+		log.Printf("midrive: discarding writes to %s: it was renamed, deleted or replaced after upload", h.name)
+		h.dirty = false
+		return syscall.EIO
+	}
 	if err := fsys.uploads.Acquire(ctx, 1); err != nil {
 		h.abandon()
 		return toErrno(err)
@@ -221,13 +229,12 @@ func (h *uploadHandle) upload(ctx context.Context) syscall.Errno {
 		h.abandon()
 		return toErrno(err)
 	}
-	previous := h.uploaded
 	h.uploaded = &file
 	h.dirty = false
 	h.node.finish(file)
-	h.dir.settleUpload(h.name, h.node, previous, &entry{file: &file})
+	settled := h.dir.settleUpload(h.name, h.node, previous, &entry{file: &file})
 	h.dir.relookup(h.name, h.node)
-	if previous != nil {
+	if previous != nil && settled {
 		h.discardPrevious(ctx, previous.ID)
 	}
 	return fs.OK

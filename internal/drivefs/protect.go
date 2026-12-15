@@ -61,7 +61,8 @@ func (p *protector) currentProfile(ctx context.Context) (misskey.User, error) {
 	if !p.fetchedAt.IsZero() && p.now().Sub(p.fetchedAt) < profileTTL {
 		return p.profile, nil
 	}
-	profile, err := p.client.I(ctx)
+	// 取ったプロフィールは他の削除とも共有するので、一つの要求への FUSE の割り込みで失敗させない。
+	profile, err := p.client.I(context.WithoutCancel(ctx))
 	if err != nil {
 		return misskey.User{}, err
 	}

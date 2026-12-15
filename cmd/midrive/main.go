@@ -1,0 +1,253 @@
+// midrive は Misskey のドライブを FUSE でマウントする。
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/term"
+
+	"midrive/internal/auth"
+	"midrive/internal/cache"
+	"midrive/internal/config"
+	"midrive/internal/drivefs"
+	"midrive/internal/misskey"
+)
+
+const (
+	defaultCacheSize = "2GiB"
+	defaultListTTL   = 30 * time.Second
+	defaultTransfers = 4
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "使い方: midrive login [--token] [--host HOST] | midrive mount [--cache-size SIZE] [--list-ttl DURATION] <dir>")
+		return 2
+	}
+	var err error
+	switch args[0] {
+	case "login":
+		err = runLogin(args[1:], stdin, stdout, stderr)
+	case "mount":
+		err = runMount(args[1:], stderr)
+	default:
+		fmt.Fprintf(stderr, "不明なコマンド: %s\n", args[0])
+		return 2
+	}
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, flag.ErrHelp):
+		return 2
+	default:
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+}
+
+func runLogin(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	fl := flag.NewFlagSet("login", flag.ContinueOnError)
+	fl.SetOutput(stderr)
+	host := fl.String("host", config.DefaultHost, "Misskey のホスト名または URL")
+	useToken := fl.Bool("token", false, "ブラウザを使わず、アクセストークンを標準入力から読む")
+	if err := fl.Parse(args); err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var token string
+	var err error
+	if *useToken {
+		token, err = readToken(stdin, stderr)
+	} else {
+		base := *host
+		if !strings.Contains(base, "://") {
+			base = "https://" + base
+		}
+		token, err = auth.LoginMiAuth(ctx, base, openBrowser)
+	}
+	if err != nil {
+		return err
+	}
+
+	user, err := auth.VerifyToken(ctx, misskey.New(*host, token))
+	if err != nil {
+		return fmt.Errorf("トークンを確認できませんでした: %w", err)
+	}
+	path, err := config.DefaultPath()
+	if err != nil {
+		return err
+	}
+	if err := config.Save(path, config.Config{Host: *host, Token: token}); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "ログインしました: @%s\n", user.Username)
+	return nil
+}
+
+func openBrowser(url string) error {
+	cmd := exec.Command("xdg-open", url)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+func readToken(stdin io.Reader, stderr io.Writer) (string, error) {
+	var line string
+	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		fmt.Fprint(stderr, "アクセストークン: ")
+		b, err := term.ReadPassword(int(f.Fd()))
+		fmt.Fprintln(stderr)
+		if err != nil {
+			return "", err
+		}
+		line = string(b)
+	} else {
+		s, err := bufio.NewReader(stdin).ReadString('\n')
+		if err != nil && (err != io.EOF || s == "") {
+			return "", fmt.Errorf("トークンを読み取れませんでした: %w", err)
+		}
+		line = s
+	}
+	token := strings.TrimSpace(line)
+	if token == "" {
+		return "", errors.New("トークンが空です")
+	}
+	return token, nil
+}
+
+func runMount(args []string, stderr io.Writer) error {
+	fl := flag.NewFlagSet("mount", flag.ContinueOnError)
+	fl.SetOutput(stderr)
+	sizeFlag := fl.String("cache-size", defaultCacheSize, "ファイル中身のキャッシュの上限 (例: 2GiB, 500MiB, バイト数)")
+	ttl := fl.Duration("list-ttl", defaultListTTL, "一覧キャッシュの有効期間")
+	if err := fl.Parse(args); err != nil {
+		return err
+	}
+	if fl.NArg() != 1 {
+		fmt.Fprintln(stderr, "使い方: midrive mount [--cache-size SIZE] [--list-ttl DURATION] <dir>")
+		return flag.ErrHelp
+	}
+	dir := fl.Arg(0)
+	cacheSize, err := parseSize(*sizeFlag)
+	if err != nil {
+		return err
+	}
+
+	path, err := config.DefaultPath()
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	if cfg.Token == "" {
+		return errors.New("ログインしていません。先に midrive login を実行してください")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	client := misskey.New(cfg.Host, cfg.Token)
+	meta, err := client.Meta(ctx)
+	if err != nil {
+		return fmt.Errorf("サーバー情報を取得できませんでした: %w", err)
+	}
+	hostDir, err := hostCacheDir(client.Host())
+	if err != nil {
+		return err
+	}
+	contentCache, err := cache.NewContentCache(hostDir, cacheSize)
+	if err != nil {
+		return err
+	}
+
+	server, err := drivefs.Mount(dir, drivefs.Options{
+		Client:      client,
+		Cache:       contentCache,
+		ListTTL:     *ttl,
+		Uploads:     defaultTransfers,
+		Downloads:   defaultTransfers,
+		MaxFileSize: meta.MaxFileSize,
+		// 中身キャッシュの退避はサブディレクトリを見ないので、アップロード途中の一時ファイルは消されない。
+		TempDir: filepath.Join(hostDir, "uploads"),
+		UID:     uint32(os.Getuid()),
+		GID:     uint32(os.Getgid()),
+	})
+	if err != nil {
+		return fmt.Errorf("マウントできませんでした: %w", err)
+	}
+
+	waited := make(chan struct{})
+	go func() {
+		server.Wait()
+		close(waited)
+	}()
+	select {
+	case <-ctx.Done():
+		if err := server.Unmount(); err != nil {
+			return fmt.Errorf("アンマウントできませんでした: %w", err)
+		}
+		<-waited
+	case <-waited:
+	}
+	return nil
+}
+
+func hostCacheDir(host string) (string, error) {
+	base := os.Getenv("XDG_CACHE_HOME")
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		base = filepath.Join(home, ".cache")
+	}
+	return filepath.Join(base, "midrive", host), nil
+}
+
+var sizeUnits = []struct {
+	suffix string
+	factor int64
+}{
+	{"TiB", 1 << 40}, {"GiB", 1 << 30}, {"MiB", 1 << 20}, {"KiB", 1 << 10},
+}
+
+func parseSize(s string) (int64, error) {
+	factor := int64(1)
+	num := s
+	for _, u := range sizeUnits {
+		if strings.HasSuffix(s, u.suffix) {
+			factor = u.factor
+			num = strings.TrimSuffix(s, u.suffix)
+			break
+		}
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(num), 10, 64)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("サイズが正しくありません: %q (例: 2GiB, 500MiB, バイト数)", s)
+	}
+	return n * factor, nil
+}

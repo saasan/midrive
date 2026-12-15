@@ -1,0 +1,11 @@
+[Unit]
+Description=MiDrive (Misskey ドライブのマウント)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/midrive mount %h/Misskey
+ExecStop=/usr/bin/fusermount3 -u %h/Misskey
+
+[Install]
+WantedBy=default.target

@@ -56,14 +56,16 @@ func Save(path string, c Config) error {
 	}
 	// 既存ファイルへ直接書くと、0600 に締める前にトークンが広い権限のファイルへ入る。
 	// 0600 で新規作成した一時ファイルを rename で差し替える。
-	tmp, err := os.OpenFile(filepath.Join(dir, ".config.toml.tmp"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	// 一時ファイル名は固定にしない: クラッシュで残った名前と衝突すると以後の Save が永久に失敗する。
+	tmp, err := os.CreateTemp(dir, ".config.toml.*")
 	if err != nil {
 		return err
 	}
 	tmpName := tmp.Name()
 	_, werr := tmp.Write(buf.Bytes())
+	serr := tmp.Sync()
 	cerr := tmp.Close()
-	if err := errors.Join(werr, cerr); err != nil {
+	if err := errors.Join(werr, serr, cerr); err != nil {
 		os.Remove(tmpName)
 		return err
 	}

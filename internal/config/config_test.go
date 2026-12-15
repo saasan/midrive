@@ -139,3 +139,18 @@ func TestSaveTightensExistingConfigDirButNotItsParent(t *testing.T) {
 		t.Errorf("parent mode = %v, want unchanged 0755", pi.Mode().Perm())
 	}
 }
+
+func TestSaveSucceedsDespiteStaleTempFileFromCrashedSave(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".config.toml.tmp"), []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.toml")
+	if err := Save(path, Config{Host: "h", Token: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil || got.Token != "t" {
+		t.Errorf("got %+v, err %v", got, err)
+	}
+}

@@ -153,6 +153,24 @@ func TestStatfsReportsDriveCapacity(t *testing.T) {
 	}
 }
 
+func TestStatfsReusesDriveInfoForFiveSeconds(t *testing.T) {
+	mnt, fake := mountFake(t)
+
+	var st syscall.Statfs_t
+	for range 2 {
+		if err := syscall.Statfs(mnt, &st); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if n := fake.Calls("drive"); n != 1 {
+		t.Fatalf("drive calls = %d, want 1", n)
+	}
+	if statfsTTL != 5*time.Second {
+		t.Fatalf("statfsTTL = %v, want 5s", statfsTTL)
+	}
+}
+
 func TestToErrnoMapsMisskeyCodes(t *testing.T) {
 	tests := []struct {
 		err  error

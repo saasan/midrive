@@ -148,9 +148,11 @@ func (c *Client) HasAttachedChatMessages(ctx context.Context, id string) (bool, 
 	return c.hasAny(ctx, "drive/files/attached-chat-messages", id)
 }
 
+// limit は付けない。misskey.io は添付のないファイルに limit: 1 で問い合わせると 500 を返す。
+// 既定の件数でも「1件以上あるか」の判定には足りる。
 func (c *Client) hasAny(ctx context.Context, endpoint, fileID string) (bool, error) {
 	var out []map[string]any
-	if err := c.Call(ctx, endpoint, map[string]any{"fileId": fileID, "limit": 1}, &out); err != nil {
+	if err := c.Call(ctx, endpoint, map[string]any{"fileId": fileID}, &out); err != nil {
 		return false, err
 	}
 	return len(out) > 0, nil

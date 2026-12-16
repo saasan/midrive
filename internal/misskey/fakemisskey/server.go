@@ -329,6 +329,10 @@ func (s *Server) dispatch(endpoint string, body map[string]any, upload []byte) (
 	case "drive/files/delete":
 		return s.deleteFile(body)
 	case "drive/files/attached-notes":
+		// misskey.io は添付のないファイルに limit: 1 で問い合わせると 500 を返す。
+		if limit, _ := body["limit"].(float64); limit == 1 && !s.notes[fileIDOf(body)] {
+			return nil, &apiError{500, "INTERNAL_ERROR", "Internal error occurred."}
+		}
 		return s.attached(s.notes, body)
 	case "drive/files/attached-chat-messages":
 		return s.attached(s.chats, body)
@@ -526,8 +530,13 @@ func (s *Server) deleteFile(body map[string]any) (any, *apiError) {
 	return struct{}{}, nil
 }
 
-func (s *Server) attached(m map[string]bool, body map[string]any) (any, *apiError) {
+func fileIDOf(body map[string]any) string {
 	id, _ := body["fileId"].(string)
+	return id
+}
+
+func (s *Server) attached(m map[string]bool, body map[string]any) (any, *apiError) {
+	id := fileIDOf(body)
 	if _, ok := s.files[id]; !ok {
 		return nil, &apiError{404, "NO_SUCH_FILE", "File not found."}
 	}

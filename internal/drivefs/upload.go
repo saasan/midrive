@@ -226,6 +226,7 @@ func (h *uploadHandle) upload(ctx context.Context) syscall.Errno {
 	file, err := fsys.opts.Client.UploadFile(ctx, h.tmp.Name(), h.name, h.dir.folderID)
 	fsys.uploads.Release(1)
 	if err != nil {
+		log.Printf("midrive: upload of %s failed: %v", h.name, err)
 		h.abandon()
 		return toErrno(err)
 	}

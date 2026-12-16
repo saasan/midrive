@@ -226,6 +226,7 @@ func TestToErrnoMapsMisskeyCodes(t *testing.T) {
 		{&misskey.APIError{Status: 400, Code: "MAX_FILE_SIZE_EXCEEDED"}, syscall.EFBIG},
 		{&misskey.APIError{Status: 400, Code: "RECURSIVE_NESTING"}, syscall.EINVAL},
 		{&misskey.APIError{Status: 400, Code: "INVALID_FILE_NAME"}, syscall.EINVAL},
+		{&misskey.APIError{Status: 400, Code: "UNALLOWED_FILE_TYPE"}, syscall.EPERM},
 		{&misskey.APIError{Status: 401, Code: "CREDENTIAL_REQUIRED"}, syscall.EACCES},
 		{&misskey.APIError{Status: 403, Code: "PERMISSION_DENIED"}, syscall.EACCES},
 		{&misskey.APIError{Status: 400, Code: "ACCESS_DENIED"}, syscall.EACCES},

@@ -48,8 +48,9 @@ func NewContentCache(dir string, maxBytes int64) (*ContentCache, error) {
 
 // Open はキャッシュ済みの中身を読み取り専用で返す。なければ fetch で取得する。
 // 同じ ID への同時要求の fetch は1回にまとまる。fetch の ctx は呼び出し側のキャンセルを受け取らない。
-// size が 0 以上なら、取得した中身の大きさが違うときはエラーにしてキャッシュに残さない。負なら確かめない。
-func (c *ContentCache) Open(ctx context.Context, fileID string, size int64, fetch func(ctx context.Context, w io.Writer) error) (*os.File, error) {
+// 中身の大きさは API の記録と照合しない。CDN は画像を最適化して大きさの違う中身を返すことがあり、
+// 照合するとそのファイルが読めなくなる。途中で切れた取得は HTTP の Content-Length で検出される。
+func (c *ContentCache) Open(ctx context.Context, fileID string, fetch func(ctx context.Context, w io.Writer) error) (*os.File, error) {
 	if fileID == "" || fileID == "." || fileID == ".." || strings.ContainsRune(fileID, '/') {
 		return nil, fmt.Errorf("invalid file id %q", fileID)
 	}
@@ -65,7 +66,7 @@ func (c *ContentCache) Open(ctx context.Context, fileID string, size int64, fetc
 		// 取得は特定の呼び出し側のキャンセルから切り離す。最初の呼び出し側が
 		// 中断されても、待っている他の呼び出し側の取得を巻き込まないため。
 		ch := c.fetches.DoChan(fileID, func() (any, error) {
-			return nil, c.store(context.WithoutCancel(ctx), fileID, size, fetch)
+			return nil, c.store(context.WithoutCancel(ctx), fileID, fetch)
 		})
 		select {
 		case res := <-ch:
@@ -80,12 +81,12 @@ func (c *ContentCache) Open(ctx context.Context, fileID string, size int64, fetc
 	return nil, fmt.Errorf("cache entry %q evicted before it could be opened", fileID)
 }
 
-func (c *ContentCache) store(ctx context.Context, fileID string, size int64, fetch func(ctx context.Context, w io.Writer) error) error {
+func (c *ContentCache) store(ctx context.Context, fileID string, fetch func(ctx context.Context, w io.Writer) error) error {
 	tmp, err := os.CreateTemp(c.dir, tempPrefix)
 	if err != nil {
 		return err
 	}
-	if err := fetchInto(ctx, tmp, size, fetch); err != nil {
+	if err := fetch(ctx, tmp); err != nil {
 		tmp.Close()
 		os.Remove(tmp.Name())
 		return err
@@ -99,23 +100,6 @@ func (c *ContentCache) store(ctx context.Context, fileID string, size int64, fet
 		return err
 	}
 	c.evict(fileID)
-	return nil
-}
-
-func fetchInto(ctx context.Context, tmp *os.File, size int64, fetch func(ctx context.Context, w io.Writer) error) error {
-	if err := fetch(ctx, tmp); err != nil {
-		return err
-	}
-	if size < 0 {
-		return nil
-	}
-	info, err := tmp.Stat()
-	if err != nil {
-		return err
-	}
-	if info.Size() != size {
-		return fmt.Errorf("fetched %d bytes, want %d", info.Size(), size)
-	}
 	return nil
 }
 

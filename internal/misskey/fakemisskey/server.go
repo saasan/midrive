@@ -44,6 +44,7 @@ type Server struct {
 type fileEntry struct {
 	file    misskey.DriveFile
 	content []byte
+	served  []byte
 }
 
 type failure struct {
@@ -108,6 +109,14 @@ func (s *Server) addFileLocked(name string, folderID *string, content []byte) mi
 	}
 	s.files[id] = &fileEntry{file: f, content: append([]byte(nil), content...)}
 	return f
+}
+
+// ServeTransformed は id のダウンロードで、記録上の中身の代わりに content を返すようにする。
+// CDN が画像を最適化して、サイズも中身も API の記録と違うものを返す状況を再現する。
+func (s *Server) ServeTransformed(id string, content []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.files[id].served = append([]byte(nil), content...)
 }
 
 func (s *Server) File(id string) (misskey.DriveFile, []byte, bool) {
@@ -249,8 +258,12 @@ func (s *Server) serveContent(w http.ResponseWriter, endpoint string) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	w.Header().Set("Content-Length", strconv.Itoa(len(e.content)))
-	_, _ = w.Write(e.content)
+	body := e.content
+	if e.served != nil {
+		body = e.served
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	_, _ = w.Write(body)
 }
 
 func (s *Server) readBody(r *http.Request) (fields map[string]any, upload []byte, err error) {

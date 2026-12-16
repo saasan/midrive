@@ -359,6 +359,19 @@ func TestDownloadReturnsContent(t *testing.T) {
 	}
 }
 
+func TestDownloadFailsWhenBodyEndsBeforeContentLength(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "10")
+		_, _ = w.Write([]byte("short"))
+	}))
+	t.Cleanup(ts.Close)
+	c := misskey.New(ts.URL, "tok", misskey.WithRetry(1, time.Millisecond))
+
+	if err := c.Download(context.Background(), ts.URL+"/f", &bytes.Buffer{}); err == nil {
+		t.Fatal("expected an error for a truncated body")
+	}
+}
+
 func TestDownloadRetriesRateLimitWithoutDuplicatingBytes(t *testing.T) {
 	c, srv := newClient(t)
 	f := srv.AddFile("a.txt", nil, []byte("hello"))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -21,6 +22,8 @@ type fileNode struct {
 	size      int64
 	createdAt time.Time
 	url       string
+	// CDN が最適化した中身は API の記録 (size) と大きさが違う。取得後は実際の大きさを見せる。
+	servedSize atomic.Pointer[int64]
 }
 
 var (
@@ -38,19 +41,37 @@ func (n *fileNode) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrO
 func (n *fileNode) fillAttr(attr *fuse.Attr) {
 	attr.Mode = syscall.S_IFREG | 0o644
 	attr.Ino = inodeNumber(n.id)
-	attr.Size = uint64(n.size)
+	attr.Size = uint64(n.contentSize())
 	attr.Blocks = (attr.Size + 511) / 512
 	attr.SetTimes(nil, &n.createdAt, &n.createdAt)
 	n.fsys.setOwner(attr)
+}
+
+func (n *fileNode) contentSize() int64 {
+	if served := n.servedSize.Load(); served != nil {
+		return *served
+	}
+	return n.size
 }
 
 func (n *fileNode) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, syscall.Errno) {
 	if flags&syscall.O_ACCMODE != syscall.O_RDONLY || flags&syscall.O_TRUNC != 0 {
 		return nil, 0, syscall.EPERM
 	}
-	f, err := n.fsys.opts.Cache.Open(ctx, n.id, n.size, n.download)
+	f, err := n.fsys.opts.Cache.Open(ctx, n.id, n.download)
 	if err != nil {
 		return nil, 0, toErrno(err)
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, 0, toErrno(err)
+	}
+	if served := info.Size(); served != n.contentSize() {
+		n.servedSize.Store(&served)
+		// カーネルが持つ古い大きさのままだと、大きくなった中身を途中までしか読まない。
+		// offset が負なら属性だけを無効にし、ページキャッシュには触れない。
+		_ = n.NotifyContent(-1, 0)
 	}
 	return &readHandle{f: f}, 0, fs.OK
 }

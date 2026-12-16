@@ -111,6 +111,46 @@ func TestFileAttrsComeFromMisskey(t *testing.T) {
 	}
 }
 
+func TestFileShrunkByCDNIsReadWholeAndStatsItsServedSize(t *testing.T) {
+	mnt, fake := mountFake(t)
+	f := fake.AddFile("a.png", nil, []byte("0123456789"))
+	fake.ServeTransformed(f.ID, []byte("small"))
+	path := filepath.Join(mnt, "a.png")
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "small" {
+		t.Fatalf("content = %q, want %q", got, "small")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != 5 {
+		t.Fatalf("Size after read = %d, want 5", info.Size())
+	}
+}
+
+func TestFileGrownByCDNIsReadWhole(t *testing.T) {
+	mnt, fake := mountFake(t)
+	f := fake.AddFile("a.png", nil, []byte("0123"))
+	fake.ServeTransformed(f.ID, []byte("0123456789abcdef"))
+	path := filepath.Join(mnt, "a.png")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "0123456789abcdef" {
+		t.Fatalf("content = %q", got)
+	}
+}
+
 func TestSecondReadUsesCache(t *testing.T) {
 	mnt, fake := mountFake(t)
 	f := fake.AddFile("a.jpg", nil, []byte("data"))

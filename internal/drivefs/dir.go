@@ -246,11 +246,15 @@ func (d *dirNode) childInode(ctx context.Context, e entry, attr *fuse.Attr) *fs.
 		child.fillAttr(attr)
 		node = child
 	default:
-		child := &fileNode{fsys: d.fsys, id: e.file.ID, size: e.file.Size, createdAt: e.file.CreatedAt, url: e.file.URL}
-		child.fillAttr(attr)
-		node = child
+		node = &fileNode{fsys: d.fsys, id: e.file.ID, size: e.file.Size, createdAt: e.file.CreatedAt, url: e.file.URL}
 	}
-	return d.NewInode(ctx, node, stable)
+	inode := d.NewInode(ctx, node, stable)
+	// 既知の inode 番号なら NewInode は既存のノードを返す。取得済みの実際の大きさを見せるため、
+	// 新しく作った node ではなく返ってきたノードから属性を取る。
+	if file, ok := inode.Operations().(*fileNode); ok {
+		file.fillAttr(attr)
+	}
+	return inode
 }
 
 func (d *dirNode) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {

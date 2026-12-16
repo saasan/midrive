@@ -207,12 +207,12 @@ func TestDefaultClientBoundsConnectAndResponseHeaderWaitsWithoutWholeRequestTime
 	}
 }
 
-func TestLongRetryWaitIsLoggedWithEndpointAndDuration(t *testing.T) {
+func TestLongServerErrorWaitIsLoggedWithEndpointAndDuration(t *testing.T) {
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if n.Add(1) == 1 {
 			w.Header().Set("Retry-After", "1")
-			w.WriteHeader(429)
+			w.WriteHeader(503)
 			return
 		}
 		w.Write([]byte(`{}`))
@@ -226,7 +226,7 @@ func TestLongRetryWaitIsLoggedWithEndpointAndDuration(t *testing.T) {
 	if err := c.Call(context.Background(), "drive/files/create", nil, &struct{}{}); err != nil {
 		t.Fatal(err)
 	}
-	if len(logged) != 1 || logged[0] != "drive/files/create: レート制限のため 1s 待ちます" {
+	if len(logged) != 1 || logged[0] != "drive/files/create: サーバーエラーのため 1s 待ちます" {
 		t.Fatalf("logged = %q", logged)
 	}
 }
@@ -253,9 +253,54 @@ func TestShortRetryWaitIsNotLogged(t *testing.T) {
 	}
 }
 
-func TestDefaultClientLogsRetryWaitsOverFiveSeconds(t *testing.T) {
-	if got := New("example.invalid", "t").slowWait; got != 5*time.Second {
-		t.Fatalf("slowWait = %v, want 5s", got)
+func TestCallFailsAtOnceWhenRateLimitResetsLaterThanFiveSeconds(t *testing.T) {
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		w.Header().Set("Retry-After", "6")
+		w.WriteHeader(429)
+	}))
+	defer srv.Close()
+
+	start := time.Now()
+	c := New(srv.URL, "t", WithRetry(5, time.Millisecond))
+	c.logf = func(string, ...any) {}
+	err := c.Call(context.Background(), "x", nil, nil)
+	if statusOf(err) != http.StatusTooManyRequests {
+		t.Fatalf("err = %v, want 429", err)
+	}
+	if n.Load() != 1 {
+		t.Errorf("requests = %d, want 1", n.Load())
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("took %v, want an immediate failure", d)
+	}
+}
+
+func TestGivingUpOnRateLimitIsLoggedWithTimeUntilReset(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "2233")
+		w.WriteHeader(429)
+	}))
+	defer srv.Close()
+
+	var logged []string
+	c := New(srv.URL, "t", WithRetry(5, time.Millisecond))
+	c.logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	_ = c.Call(context.Background(), "drive/folders/create", nil, nil)
+	want := "drive/folders/create: レート制限のため失敗させます (解除まで 37m13s)"
+	if len(logged) != 1 || logged[0] != want {
+		t.Fatalf("logged = %q, want %q", logged, want)
+	}
+}
+
+func TestDefaultClientLogsWaitsAndGivesUpOnRateLimitsOverFiveSeconds(t *testing.T) {
+	c := New("example.invalid", "t")
+	if c.slowWait != 5*time.Second {
+		t.Errorf("slowWait = %v, want 5s", c.slowWait)
+	}
+	if c.maxRateLimitWait != 5*time.Second {
+		t.Errorf("maxRateLimitWait = %v, want 5s", c.maxRateLimitWait)
 	}
 }
 

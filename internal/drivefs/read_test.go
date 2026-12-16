@@ -230,6 +230,7 @@ func TestToErrnoMapsMisskeyCodes(t *testing.T) {
 		{&misskey.APIError{Status: 401, Code: "CREDENTIAL_REQUIRED"}, syscall.EACCES},
 		{&misskey.APIError{Status: 403, Code: "PERMISSION_DENIED"}, syscall.EACCES},
 		{&misskey.APIError{Status: 400, Code: "ACCESS_DENIED"}, syscall.EACCES},
+		{&misskey.APIError{Status: 429, Code: "RATE_LIMIT_EXCEEDED"}, syscall.EAGAIN},
 		{&misskey.APIError{Status: 500, Code: "INTERNAL_ERROR"}, syscall.EIO},
 		{&misskey.APIError{Status: 400, Code: "SOMETHING_ELSE"}, syscall.EIO},
 		{errors.New("connection refused"), syscall.EIO},

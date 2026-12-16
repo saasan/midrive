@@ -34,6 +34,9 @@ func toErrno(err error) syscall.Errno {
 	case "UNALLOWED_FILE_TYPE":
 		return syscall.EPERM
 	}
+	if apiErr.Status == http.StatusTooManyRequests {
+		return syscall.EAGAIN
+	}
 	if apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden || apiErr.Code == "ACCESS_DENIED" {
 		log.Printf("midrive: access denied by Misskey: %v", err)
 		return syscall.EACCES

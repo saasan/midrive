@@ -23,11 +23,14 @@ type Client struct {
 	httpClient  *http.Client
 	maxAttempts int
 	retryBase   time.Duration
-	// slowWait を超える再試行待ちはログに出す。待ちの上限は設けない: Misskey のレート制限は
-	// 1 時間単位の固定枠なので、打ち切るとアップロードがまとめて失敗する。
-	slowWait     time.Duration
-	logf         func(format string, args ...any)
-	downloadIdle time.Duration
+	// slowWait を超える再試行待ちはログに出す。
+	slowWait time.Duration
+	// レート制限の解除が maxRateLimitWait より先なら、待たずに失敗させる。Misskey の制限は
+	// 1 時間単位の固定枠で数十分待たされることがあり、その間 FUSE の操作が返らないと
+	// ファイルマネージャーは中断もできずに固まる。
+	maxRateLimitWait time.Duration
+	logf             func(format string, args ...any)
+	downloadIdle     time.Duration
 }
 
 type Option func(*Client)
@@ -60,15 +63,16 @@ func New(host, token string, opts ...Option) *Client {
 	}
 	base = strings.TrimRight(base, "/")
 	c := &Client{
-		baseURL:      base,
-		host:         host,
-		token:        token,
-		httpClient:   newDefaultHTTPClient(),
-		maxAttempts:  5,
-		retryBase:    time.Second,
-		slowWait:     5 * time.Second,
-		logf:         log.Printf,
-		downloadIdle: 60 * time.Second,
+		baseURL:          base,
+		host:             host,
+		token:            token,
+		httpClient:       newDefaultHTTPClient(),
+		maxAttempts:      5,
+		retryBase:        time.Second,
+		slowWait:         5 * time.Second,
+		maxRateLimitWait: 5 * time.Second,
+		logf:             log.Printf,
+		downloadIdle:     60 * time.Second,
 	}
 	if u, err := url.Parse(base); err == nil {
 		c.host = u.Host
@@ -106,6 +110,10 @@ func (c *Client) retry(ctx context.Context, endpoint string, retryable func(erro
 	for attempt := 1; ; attempt++ {
 		retryAfter, err := attemptFn()
 		if err == nil || !retryable(err) || attempt >= c.maxAttempts {
+			return err
+		}
+		if isRateLimited(err) && retryAfter > c.maxRateLimitWait {
+			c.logf("%s: レート制限のため失敗させます (解除まで %v)", endpoint, retryAfter)
 			return err
 		}
 		wait := retryAfter

@@ -105,7 +105,7 @@ func runLogin(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if !strings.Contains(base, "://") {
 			base = "https://" + base
 		}
-		token, err = auth.LoginMiAuth(ctx, base, openBrowser)
+		token, err = auth.LoginMiAuth(ctx, base, openBrowser, stderr)
 		if err != nil {
 			return err
 		}

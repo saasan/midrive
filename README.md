@@ -19,7 +19,7 @@ midrive login                      # 既定は misskey.io
 midrive login --host example.com   # ほかのサーバー
 ```
 
-`xdg-open` でブラウザを開きます。開けない場合は URL が表示されるので、手動で開いてください。
+`xdg-open` でブラウザを開き、同じ URL をターミナルにも表示します。ブラウザが開かないときや、別のブラウザで開きたいときは、その URL を手動で開いてください。ブラウザで MiDrive を許可すると数秒でログインが終わります。10 分以内に許可しないと失敗します。
 
 アクセストークンを直接渡す方法。トークンには `read:drive`、`write:drive`、`read:account` の権限が必要です。
 

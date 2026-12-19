@@ -31,6 +31,8 @@ import (
 // systemd の RestartPreventExitStatus と対応する。未ログインは再起動しても直らない。
 const exitNotLoggedIn = 2
 
+const exitUsage = 2
+
 var errNotLoggedIn = errors.New("ログインしていません。先に midrive login を実行してください")
 
 const (
@@ -49,25 +51,17 @@ func main() {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprintln(stderr, "使い方: midrive login [--token] [--host HOST] | midrive mount [--cache-size SIZE] [--list-ttl DURATION] <dir>")
-		return 2
-	}
-	var err error
-	switch args[0] {
-	case "login":
-		err = runLogin(args[1:], stdin, stdout, stderr)
-	case "mount":
-		err = runMount(args[1:], stderr)
-	default:
-		fmt.Fprintf(stderr, "不明なコマンド: %s\n", args[0])
-		return 2
-	}
+	err := dispatch(args, stdin, stdout, stderr)
+	var uerr usageError
 	switch {
-	case err == nil:
+	case err == nil, errors.Is(err, errHelpShown):
 		return 0
-	case errors.Is(err, flag.ErrHelp):
-		return 2
+	case errors.As(err, &uerr):
+		if uerr.msg != "" {
+			fmt.Fprintf(stderr, "%s\n\n", uerr.msg)
+		}
+		writeUsage(stderr, uerr.cmd)
+		return exitUsage
 	case errors.Is(err, errNotLoggedIn):
 		fmt.Fprintln(stderr, err)
 		return exitNotLoggedIn
@@ -77,12 +71,31 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
+func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		return usageError{}
+	}
+	switch args[0] {
+	case "-h", "--help":
+		writeOverview(stdout)
+		return nil
+	case "help":
+		return runHelp(args[1:], stdout)
+	case "login":
+		return runLogin(args[1:], stdin, stdout, stderr)
+	case "mount":
+		return runMount(args[1:], stdout, stderr)
+	default:
+		return usageError{msg: "不明なコマンド: " + args[0]}
+	}
+}
+
+// フラグの説明は help.go の commands に書く。FlagSet の説明文は表示しないので空にする。
 func runLogin(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fl := flag.NewFlagSet("login", flag.ContinueOnError)
-	fl.SetOutput(stderr)
-	host := fl.String("host", config.DefaultHost, "Misskey のホスト名または URL")
-	useToken := fl.Bool("token", false, "ブラウザを使わず、アクセストークンを標準入力から読む")
-	if err := fl.Parse(args); err != nil {
+	host := fl.String("host", config.DefaultHost, "")
+	useToken := fl.Bool("token", false, "")
+	if err := parseFlags(fl, "login", args, stdout); err != nil {
 		return err
 	}
 
@@ -159,17 +172,15 @@ func readToken(stdin io.Reader, stderr io.Writer) (string, error) {
 	return token, nil
 }
 
-func runMount(args []string, stderr io.Writer) error {
+func runMount(args []string, stdout, stderr io.Writer) error {
 	fl := flag.NewFlagSet("mount", flag.ContinueOnError)
-	fl.SetOutput(stderr)
-	sizeFlag := fl.String("cache-size", defaultCacheSize, "ファイル中身のキャッシュの上限 (例: 2GiB, 500MiB, バイト数)")
-	ttl := fl.Duration("list-ttl", defaultListTTL, "一覧キャッシュの有効期間")
-	if err := fl.Parse(args); err != nil {
+	sizeFlag := fl.String("cache-size", defaultCacheSize, "")
+	ttl := fl.Duration("list-ttl", defaultListTTL, "")
+	if err := parseFlags(fl, "mount", args, stdout); err != nil {
 		return err
 	}
 	if fl.NArg() != 1 {
-		fmt.Fprintln(stderr, "使い方: midrive mount [--cache-size SIZE] [--list-ttl DURATION] <dir>")
-		return flag.ErrHelp
+		return usageError{cmd: "mount", msg: "マウント先のディレクトリを 1 つ指定してください"}
 	}
 	dir := fl.Arg(0)
 	cacheSize, err := parseSize(*sizeFlag)

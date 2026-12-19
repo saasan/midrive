@@ -9,11 +9,23 @@ FUSE3 (`/dev/fuse` と `fusermount3`) と Go 1.27.5 以上が必要。
 
 ## インストール
 
+### Release からダウンロードする
+
+GitHub の Release から `midrive-linux-amd64` (x86_64 用) をダウンロードし、次を実行する。
+
+```sh
+install -m 755 midrive-linux-amd64 ~/.local/bin/midrive
+```
+
+### ソースからビルドする
+
 リポジトリの最上位で次を実行する。
 
 ```sh
 go build -o ~/.local/bin/midrive ./cmd/midrive
 ```
+
+`midrive --version` でバージョンを確認できる。
 
 ## ログイン
 
@@ -117,3 +129,17 @@ drive/folders/create: レート制限のため失敗させます (解除まで 3
 サーバーエラー (5xx) が返っても、アップロードは送り直されない。
 保存済みでもエラーが返ることがあり、送り直すと同じファイルが二重にできるためである。
 この場合コピーは最後にファイルを閉じる際にエラーとなるため、Web で確認してからやり直すこと。
+
+## リリース
+
+コミット済みの状態で次を実行する。`vX.Y.Z` はリリースするバージョンに置き換える。
+
+```sh
+git tag vX.Y.Z
+git push origin vX.Y.Z
+CGO_ENABLED=0 go build -trimpath -o midrive-linux-amd64 ./cmd/midrive
+gh release create vX.Y.Z midrive-linux-amd64
+```
+
+`CGO_ENABLED=0` を付けると静的リンクのバイナリになり、glibc の版が違う PC でも動く。
+バージョンはタグから埋め込まれる。タグのないコミットでビルドすると `v0.0.0-20261220093000-4362729abcde` のような形式になり、未コミットの変更があると末尾に `+dirty` が付く。

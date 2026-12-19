@@ -1,6 +1,7 @@
 package main
 
 import (
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -120,5 +121,49 @@ func TestBadFlagsAndArgumentsAreUsageErrors(t *testing.T) {
 		if strings.Contains(stderr, "Usage of") {
 			t.Errorf("%v: stderr = %q, contains the flag package's English usage", args, stderr)
 		}
+	}
+}
+
+func TestVersionStringUsesMainModuleVersion(t *testing.T) {
+	for _, tc := range []struct {
+		info *debug.BuildInfo
+		ok   bool
+		want string
+	}{
+		{&debug.BuildInfo{Main: debug.Module{Version: "v1.0.0"}}, true, "midrive v1.0.0"},
+		{
+			&debug.BuildInfo{Main: debug.Module{Version: "v1.0.1-0.20261220093000-4362729abcde+dirty"}}, true,
+			"midrive v1.0.1-0.20261220093000-4362729abcde+dirty",
+		},
+		{&debug.BuildInfo{}, true, "midrive (devel)"},
+		{nil, false, "midrive (devel)"},
+	} {
+		if got := versionString(tc.info, tc.ok); got != tc.want {
+			t.Errorf("versionString(%+v, %v) = %q, want %q", tc.info, tc.ok, got, tc.want)
+		}
+	}
+}
+
+func TestVersionCommandAndFlagPrintVersionToStdout(t *testing.T) {
+	for _, arg := range []string{"--version", "version"} {
+		code, stdout, stderr := runCmd(t, "", arg)
+		if code != 0 {
+			t.Errorf("%s: exit code = %d, want 0", arg, code)
+		}
+		if stderr != "" {
+			t.Errorf("%s: stderr = %q, want empty", arg, stderr)
+		}
+		if !strings.HasPrefix(stdout, "midrive ") || !strings.HasSuffix(stdout, "\n") || strings.Count(stdout, "\n") != 1 {
+			t.Errorf("%s: stdout = %q, want one line starting with \"midrive \"", arg, stdout)
+		}
+	}
+	if _, stdout, _ := runCmd(t, "", "help"); !strings.Contains(stdout, "version") {
+		t.Errorf("help stdout = %q, want version listed", stdout)
+	}
+	if code, _, _ := runCmd(t, "", "help", "version"); code != 0 {
+		t.Errorf("help version: exit code = %d, want 0", code)
+	}
+	if code, _, _ := runCmd(t, "", "version", "extra"); code != 2 {
+		t.Errorf("version extra: exit code = %d, want 2", code)
 	}
 }

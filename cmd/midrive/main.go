@@ -79,8 +79,12 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	case "-h", "--help":
 		writeOverview(stdout)
 		return nil
+	case "--version":
+		return runVersion(args[1:], stdout)
 	case "help":
 		return runHelp(args[1:], stdout)
+	case "version":
+		return runVersion(args[1:], stdout)
 	case "login":
 		return runLogin(args[1:], stdin, stdout, stderr)
 	case "mount":

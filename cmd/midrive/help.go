@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"runtime/debug"
 
 	"midrive/internal/config"
 )
@@ -41,6 +42,14 @@ Misskey にログインし、トークンを ~/.config/midrive/config.toml に�
 オプション:
   --cache-size SIZE     ファイル中身のキャッシュの上限 (既定値: ` + defaultCacheSize + `。500MiB やバイト数も可)
   --list-ttl DURATION   一覧を取り直すまでの時間 (既定値: ` + defaultListTTL.String() + `)
+`,
+	},
+	{
+		name:    "version",
+		summary: "バージョンを表示する",
+		usage: `使い方: midrive version
+
+バージョンを表示する。midrive --version でも表示できる。
 `,
 	},
 	{
@@ -119,4 +128,21 @@ func runHelp(args []string, stdout io.Writer) error {
 	default:
 		return usageError{cmd: "help", msg: "コマンドは 1 つだけ指定してください"}
 	}
+}
+
+// go build はタグ付きのクリーンなコミットなら v1.0.0、それ以外は疑似バージョンを
+// Main.Version に埋め込む。-ldflags -X で上書きする必要はない。
+func versionString(info *debug.BuildInfo, ok bool) string {
+	if !ok || info == nil || info.Main.Version == "" {
+		return "midrive (devel)"
+	}
+	return "midrive " + info.Main.Version
+}
+
+func runVersion(args []string, stdout io.Writer) error {
+	if len(args) != 0 {
+		return usageError{cmd: "version", msg: "version に引数は指定できません"}
+	}
+	fmt.Fprintln(stdout, versionString(debug.ReadBuildInfo()))
+	return nil
 }

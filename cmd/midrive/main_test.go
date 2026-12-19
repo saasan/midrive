@@ -21,8 +21,8 @@ func runCmd(t *testing.T, stdin string, args ...string) (code int, stdout, stder
 func TestMountWithoutLoginFails(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	code, _, stderr := runCmd(t, "", "mount", t.TempDir())
-	if code != 2 {
-		t.Errorf("exit code = %d, want 2 (not restarted by systemd)", code)
+	if code != 3 {
+		t.Errorf("exit code = %d, want 3 (not restarted by systemd)", code)
 	}
 	if !strings.Contains(stderr, "midrive login") {
 		t.Errorf("stderr = %q, want a hint to run midrive login", stderr)

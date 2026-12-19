@@ -28,10 +28,11 @@ import (
 	"midrive/internal/misskey"
 )
 
-// systemd の RestartPreventExitStatus と対応する。未ログインは再起動しても直らない。
-const exitNotLoggedIn = 2
-
-const exitUsage = 2
+// systemd の RestartPreventExitStatus と対応する。どちらも再起動しても直らない。
+const (
+	exitUsage       = 2
+	exitNotLoggedIn = 3
+)
 
 var errNotLoggedIn = errors.New("ログインしていません。先に midrive login を実行してください")
 

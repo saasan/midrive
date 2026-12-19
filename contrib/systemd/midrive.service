@@ -7,8 +7,8 @@ ExecStartPre=/usr/bin/mkdir -p %h/Misskey
 ExecStart=%h/.local/bin/midrive mount %h/Misskey
 Restart=on-failure
 RestartSec=10
-# 未ログイン (終了コード 2) は再起動しても直らない
-RestartPreventExitStatus=2
+# 使い方の誤り (終了コード 2) と未ログイン (3) は再起動しても直らない
+RestartPreventExitStatus=2 3
 
 [Install]
 WantedBy=default.target

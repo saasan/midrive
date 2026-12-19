@@ -88,6 +88,10 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return runVersion(args[1:], stdout)
 	case "login":
 		return runLogin(args[1:], stdin, stdout, stderr)
+	case "logout":
+		return runLogout(args[1:], stdout)
+	case "status":
+		return runStatus(args[1:], stdout)
 	case "mount":
 		return runMount(args[1:], stdout, stderr)
 	default:

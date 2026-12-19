@@ -154,3 +154,21 @@ func TestSaveSucceedsDespiteStaleTempFileFromCrashedSave(t *testing.T) {
 		t.Errorf("got %+v, err %v", got, err)
 	}
 }
+
+func TestRemoveDeletesConfigAndReportsWhetherItExisted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := Save(path, Config{Host: "example.com", Token: "tok"}); err != nil {
+		t.Fatal(err)
+	}
+	existed, err := Remove(path)
+	if err != nil || !existed {
+		t.Fatalf("first Remove = (%v, %v), want (true, nil)", existed, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("config still exists after Remove (stat err = %v)", err)
+	}
+	existed, err = Remove(path)
+	if err != nil || existed {
+		t.Errorf("second Remove = (%v, %v), want (false, nil)", existed, err)
+	}
+}

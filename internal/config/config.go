@@ -75,3 +75,14 @@ func Save(path string, c Config) error {
 	}
 	return nil
 }
+
+// Remove は path がなければ existed = false を返す。
+func Remove(path string) (existed bool, err error) {
+	if err := os.Remove(path); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}

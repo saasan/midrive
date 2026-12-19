@@ -32,6 +32,24 @@ Misskey にログインし、トークンを ~/.config/midrive/config.toml に�
 `,
 	},
 	{
+		name:    "logout",
+		summary: "保存したトークンを削除する",
+		usage: `使い方: midrive logout
+
+~/.config/midrive/config.toml を削除する。マウント中の midrive mount は動き続ける。
+サーバー側のトークンは有効なまま残るため、不要であれば Misskey の設定画面から取り消すこと。
+`,
+	},
+	{
+		name:    "status",
+		summary: "ログイン先のサーバーとユーザーを表示する",
+		usage: `使い方: midrive status
+
+保存したトークンでサーバーに問い合わせ、ログイン先のホストとユーザーを表示する。
+ログインしていなければ終了コード 3 で終了する。
+`,
+	},
+	{
 		name:    "mount",
 		summary: "ドライブをマウントする",
 		usage: `使い方: midrive mount [--cache-size SIZE] [--list-ttl DURATION] <dir>

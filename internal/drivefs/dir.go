@@ -11,8 +11,8 @@ import (
 	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
 
-	"midrive/internal/misskey"
-	"midrive/internal/names"
+	"github.com/saasan/midrive/internal/misskey"
+	"github.com/saasan/midrive/internal/names"
 )
 
 // entry は folder・file・upload のどれか一つだけを持つ。upload は Misskey にまだないアップロード中のファイル。

@@ -29,6 +29,14 @@ GitHub の Release から `midrive-linux-amd64` (x86_64 用) をダウンロー�
 install -m 755 midrive-linux-amd64 ~/.local/bin/midrive
 ```
 
+### go install でインストールする
+
+Go 1.27.5 以上が必要。以下を実行する。
+
+```sh
+go install github.com/saasan/midrive/cmd/midrive@latest
+```
+
 ### ソースからビルドする
 
 Go 1.27.5 以上が必要。リポジトリの最上位で以下を実行する。

@@ -12,7 +12,7 @@ import (
 	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
 
-	"midrive/internal/misskey"
+	"github.com/saasan/midrive/internal/misskey"
 )
 
 // アップロード中のファイルにはまだ Misskey の ID がないので、inode 番号は ID のハッシュとは別の空間から配る。

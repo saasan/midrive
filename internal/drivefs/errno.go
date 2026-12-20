@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"syscall"
 
-	"midrive/internal/misskey"
+	"github.com/saasan/midrive/internal/misskey"
 )
 
 // ctx の取り消しは FUSE の割り込み (読み手へのシグナル) なので EINTR にする。EIO にすると、

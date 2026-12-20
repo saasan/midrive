@@ -7,7 +7,7 @@ import (
 	"io"
 	"runtime/debug"
 
-	"midrive/internal/config"
+	"github.com/saasan/midrive/internal/config"
 )
 
 type command struct {

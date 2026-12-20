@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"midrive/internal/cache"
-	"midrive/internal/misskey"
-	"midrive/internal/misskey/fakemisskey"
+	"github.com/saasan/midrive/internal/cache"
+	"github.com/saasan/midrive/internal/misskey"
+	"github.com/saasan/midrive/internal/misskey/fakemisskey"
 )
 
 func mountFake(t *testing.T, mut ...func(*Options)) (mnt string, fake *fakemisskey.Server) {

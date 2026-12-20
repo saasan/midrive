@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"midrive/internal/misskey"
-	"midrive/internal/misskey/fakemisskey"
+	"github.com/saasan/midrive/internal/misskey"
+	"github.com/saasan/midrive/internal/misskey/fakemisskey"
 )
 
 func remoteFile(t *testing.T, fake *fakemisskey.Server, id string) misskey.DriveFile {

@@ -21,11 +21,11 @@ import (
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"golang.org/x/term"
 
-	"midrive/internal/auth"
-	"midrive/internal/cache"
-	"midrive/internal/config"
-	"midrive/internal/drivefs"
-	"midrive/internal/misskey"
+	"github.com/saasan/midrive/internal/auth"
+	"github.com/saasan/midrive/internal/cache"
+	"github.com/saasan/midrive/internal/config"
+	"github.com/saasan/midrive/internal/drivefs"
+	"github.com/saasan/midrive/internal/misskey"
 )
 
 // systemd の RestartPreventExitStatus と対応する。どちらも再起動しても直らない。

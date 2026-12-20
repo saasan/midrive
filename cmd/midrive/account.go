@@ -9,9 +9,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"midrive/internal/auth"
-	"midrive/internal/config"
-	"midrive/internal/misskey"
+	"github.com/saasan/midrive/internal/auth"
+	"github.com/saasan/midrive/internal/config"
+	"github.com/saasan/midrive/internal/misskey"
 )
 
 const revokeHint = "サーバー側のトークンは有効なまま残ります。不要であれば Misskey の設定画面から取り消してください。"

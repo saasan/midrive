@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"midrive/internal/config"
-	"midrive/internal/misskey/fakemisskey"
+	"github.com/saasan/midrive/internal/config"
+	"github.com/saasan/midrive/internal/misskey/fakemisskey"
 )
 
 // loginForTest はトークンでログインし、設定ファイルのパスを返す。

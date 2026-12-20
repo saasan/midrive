@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"midrive/internal/misskey"
+	"github.com/saasan/midrive/internal/misskey"
 )
 
 type Server struct {

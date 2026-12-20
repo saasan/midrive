@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"midrive/internal/config"
-	"midrive/internal/misskey/fakemisskey"
+	"github.com/saasan/midrive/internal/config"
+	"github.com/saasan/midrive/internal/misskey/fakemisskey"
 )
 
 func runCmd(t *testing.T, stdin string, args ...string) (code int, stdout, stderr string) {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"midrive/internal/misskey"
+	"github.com/saasan/midrive/internal/misskey"
 )
 
 // write:drive は副作用なしには確かめられないので確認しない。

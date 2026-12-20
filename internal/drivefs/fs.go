@@ -14,8 +14,8 @@ import (
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"golang.org/x/sync/semaphore"
 
-	"midrive/internal/cache"
-	"midrive/internal/misskey"
+	"github.com/saasan/midrive/internal/cache"
+	"github.com/saasan/midrive/internal/misskey"
 )
 
 const blockSize = 4096

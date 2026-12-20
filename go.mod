@@ -1,4 +1,4 @@
-module midrive
+module github.com/saasan/midrive
 
 go 1.27.5
 

@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"time"
 
-	"midrive/internal/misskey"
+	"github.com/saasan/midrive/internal/misskey"
 )
 
 const profileTTL = 30 * time.Second
